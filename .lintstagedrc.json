@@ -1,0 +1,7 @@
+{
+	"*.{ts,tsx,js,jsx}": [
+		"npx @biomejs/biome lint --write",
+		"npx @biomejs/biome format --write"
+	],
+	"*.{json,md,yml,yaml}": ["npx @biomejs/biome format --write"]
+}

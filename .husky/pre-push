@@ -1,0 +1,16 @@
+#!/usr/bin/env sh
+. "$(dirname -- "$0")/_/husky.sh"
+
+# Run typecheck before push
+npm run typecheck || {
+  echo "❌ TypeScript errors found. Please fix them before pushing."
+  exit 1
+}
+
+# Run build to ensure it compiles
+npm run build || {
+  echo "❌ Build failed. Please fix errors before pushing."
+  exit 1
+}
+
+echo "✅ Pre-push checks passed"
