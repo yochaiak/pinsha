@@ -1,14 +1,22 @@
 import { hash } from "node:crypto";
+import { fstatSync, type Stats } from "node:fs";
+import { lstat, stat } from "node:fs/promises";
 import { type PendingRef, pendingRefs } from "../core/pin-refs.js";
 import type { ActionPinner } from "../core/pinner.js";
 import type { ScannerOptions } from "../core/scanner.js";
+import { PinJsonReporter } from "../reporters/pin-json.js";
 import type { CLIOptions, PinResult, ScanResult } from "../types/index.js";
 import type { PinCommandResult } from "../utils/command-result.js";
 import { exitManager } from "../utils/exit-manager.js";
-import { readWorkflow, writeAtomic } from "../utils/file-utils.js";
+import {
+	checkReportPath,
+	readWorkflow,
+	writeAtomic,
+} from "../utils/file-utils.js";
 import { inlineText } from "../utils/format.js";
 import { ConsoleLogger, type Logger } from "../utils/logger.js";
 import { sanitizeError } from "../utils/sanitize.js";
+import { getPackageVersion } from "../utils/version.js";
 import { patchPath, workflowPatch } from "../utils/workflow-patch.js";
 import {
 	checkEditPath,
@@ -16,6 +24,53 @@ import {
 	createPinner,
 	scanInputs,
 } from "./workflows.js";
+
+async function checkDestination(
+	path: string,
+	inputs: ScanResult[],
+	options: CLIOptions,
+) {
+	const extra = [
+		options.config,
+		options.sshKeyPath,
+		options.knownHostsPath,
+	].filter((file): file is string => !!file);
+	await checkReportPath(path, [...inputs, ...extra.map((file) => ({ file }))]);
+	const output = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+		if (error.code !== "ENOENT") throw error;
+	});
+	if (!output) return;
+	if (!output.isFile())
+		throw new Error(`Expected a regular report file: ${path}`);
+	// Unlike selected workflows, configuration and SSH inputs may themselves
+	// be links to a file with an entirely different name.
+	for (const file of extra) {
+		const input = await stat(file).catch((error: NodeJS.ErrnoException) => {
+			if (error.code !== "ENOENT") throw error;
+		});
+		if (input && input.dev === output.dev && input.ino === output.ino)
+			throw new Error(
+				`Cannot overwrite an input file with a Pinsha report: ${path}`,
+			);
+	}
+	// A shell redirection opens the destination before Pinsha starts.
+	for (const fd of [1, 2]) {
+		let stream: Stats;
+		try {
+			stream = fstatSync(fd);
+		} catch (error) {
+			// A closed descriptor cannot refer to the report.
+			if ((error as NodeJS.ErrnoException).code === "EBADF") continue;
+			throw error;
+		}
+		if (
+			stream.isFile() &&
+			stream.dev === output.dev &&
+			stream.ino === output.ino
+		)
+			throw new Error("Use a separate report path from stdout and stderr.");
+	}
+}
 
 export class PinCommand {
 	constructor(
@@ -64,10 +119,16 @@ export class PinCommand {
 			data: { attempted: 0, pinned: 0, skipped: 0, failed: 0, details: [] },
 		};
 		const { data } = result;
-		const { patch, dryRun, verbose } = this.options;
+		const { patch, dryRun, verbose, pinReportPath } = this.options;
 		const patches: string[] = [];
 		let pinner: ActionPinner | undefined;
 		try {
+			if (pinReportPath !== undefined) {
+				if (!patch && !dryRun)
+					throw new Error("--report-json requires --patch or --dry-run.");
+				if (!pinReportPath.trim() || pinReportPath === "-")
+					throw new Error("--report-json requires a separate file path.");
+			}
 			this.logger.debugOptions("Pinning workflows", this.options);
 			if (patch && this.options.workflowsPath)
 				patchPath(this.options.workflowsPath);
@@ -84,12 +145,32 @@ export class PinCommand {
 				},
 			} satisfies ScannerOptions;
 			const results = await scanInputs(scanOptions, "edit");
-			checkParseErrors(results);
+			const report = pinReportPath
+				? new PinJsonReporter(
+						await getPackageVersion(),
+						patch ? "patch" : "dry-run",
+						this.options.githubToken,
+					)
+				: undefined;
+			if (pinReportPath)
+				await checkDestination(pinReportPath, results, this.options);
+			const saveReport = async (text = "") => {
+				if (!pinReportPath || !report) return;
+				await checkDestination(pinReportPath, results, this.options);
+				await writeAtomic(pinReportPath, `${report.generate(results, text)}\n`);
+			};
+			try {
+				checkParseErrors(results);
+			} catch (error) {
+				await saveReport();
+				throw error;
+			}
 			if (!results.length) this.logger.warn("No workflow files found.");
 			for (const scan of results) {
 				const { file, actions } = scan;
 				if (scan.unpinnedCount === 0) {
 					data.skipped += actions.length;
+					report?.add(scan);
 					continue;
 				}
 				data.attempted += scan.unpinnedCount;
@@ -111,12 +192,14 @@ export class PinCommand {
 							workflowPatch(file, edits.originalContent, edits.updatedContent),
 						);
 				} catch (error) {
+					report?.add(scan);
 					const reason = sanitizeError(error);
 					this.logger.error(`${file}: ${reason}`);
 					data.failed += scan.unpinnedCount;
 					result.warnings.push(reason);
 					continue;
 				}
+				report?.add(scan, edits);
 				data.pinned += edits.actionsPinned.length;
 				data.failed += edits.actionsFailed.length;
 
@@ -169,6 +252,8 @@ export class PinCommand {
 					);
 				}
 			}
+			const patchText = patch && !data.failed ? patches.join("") : "";
+			await saveReport(patchText);
 			const label = patch || dryRun ? "[DRY RUN] Would pin" : "Pinned";
 			const summary = `${label} ${data.pinned}  ·  Skipped ${data.skipped}  ·  Failed ${data.failed}`;
 			if (patch) {
@@ -176,7 +261,7 @@ export class PinCommand {
 				// Publish only a complete preview, even when a later workflow fails.
 				if (data.failed)
 					this.logger.error("No patch emitted. Resolve the errors and retry.");
-				else if (data.pinned) process.stdout.write(patches.join(""));
+				else if (patchText) process.stdout.write(patchText);
 			} else console.log(summary);
 			result.exitCode = exitManager.setExitCode({
 				command: "pin",
