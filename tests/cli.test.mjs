@@ -114,6 +114,56 @@ test("strict scan still emits a single JSON document and sends diagnostics to st
 	assert.equal(report.summary.pinCoverage, 0);
 });
 
+test("SARIF export preserves strict, baseline and incomplete scan behavior offline", (t) => {
+	const { run, read, write } = project(t);
+	const baseline = "reports/trusted.json";
+	run(["scan", "-o", "json", "-f", baseline]);
+	const args = ["scan", "-o", "sarif", "--strict-mode", "--baseline", baseline];
+	const existing = run(args);
+	const prior = JSON.parse(existing.stdout).runs[0];
+	assert.equal(prior.results[0].baselineState, "unchanged");
+	assert.equal(prior.tool.driver.semanticVersion, pkg.version);
+	const extra = ".github/workflows/next #1.yml";
+	write(
+		extra,
+		`jobs:\n  test:\n    steps:\n      - uses: 'org/tools@\${{ matrix.tag }}'\n`,
+	);
+	const changed = run([...args, "--github-annotations", "--verbose"], {
+		status: 4,
+	});
+	const report = JSON.parse(changed.stdout).runs[0];
+	assert.equal(report.invocations[0].executionSuccessful, true);
+	assert.equal(report.results[1].baselineState, "new");
+	assert.equal(report.results[1].ruleId, "pinsha/dynamic-ref");
+	assert.equal(
+		report.results[1].locations[0].physicalLocation.artifactLocation.uri,
+		".github/workflows/next%20%231.yml",
+	);
+	assert.match(changed.stderr, /::error file=.*next #1\.yml/);
+	const saved = "reports/results.sarif";
+	write("pinsha.yml", "outputFormat: sarif\n");
+	const config = run([
+		"scan",
+		"-c",
+		"pinsha.yml",
+		"--baseline",
+		baseline,
+		"-f",
+		saved,
+	]);
+	assert.equal(config.stdout, "");
+	assert.equal(read(saved), changed.stdout);
+	write(extra, "jobs:\n  test:\n    steps:\n      - uses: ./missing\n");
+	const failed = run([...args, "--trace-local"], { status: 1 });
+	const [invocation] = JSON.parse(failed.stdout).runs[0].invocations;
+	assert.equal(invocation.executionSuccessful, false);
+	assert.match(
+		invocation.toolExecutionNotifications[0].message.text,
+		/Local trace incomplete/,
+	);
+	assert.equal(read(workflow), source);
+});
+
 test("annotations are opt-in and remain separate from reports and exit codes", (t) => {
 	const { run, write } = project(t);
 	const scan = ["scan", "--strict-mode", "-o", "json"];
