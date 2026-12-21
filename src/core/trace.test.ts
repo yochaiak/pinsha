@@ -11,6 +11,7 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ScanCommand } from "../commands/scan.js";
 import type { CLIOptions } from "../types/index.js";
+import { WorkflowScanner } from "./scanner.js";
 import { traceLocal } from "./trace.js";
 
 const original = process.cwd();
@@ -119,6 +120,58 @@ describe("local dependency tracing", () => {
 		expect(report.exitCode).toBe(0);
 		expect(report.data).toMatchObject({ totalFiles: 3, totalUnpinned: 1 });
 		expect(report.stdout).toContain("custom/entry.yml:4 → action.yml:4");
+	});
+
+	it("traces only explicit roots and their dependencies, deduplicating selected targets", async () => {
+		const entry = ".github/workflows/action.yml";
+		await write(entry, `jobs:\n  test:\n    uses: $/${called}\n`);
+		await write(called, job("./tools/common"));
+		await write(shared, action("org/tool@v2"));
+		await write(workflow, "jobs: [");
+		await write("action.yml", action("org/unrelated@main"));
+		await write(".github/actions/test/action.yml", action("./missing"));
+		const files = [entry, shared, `./${entry}`];
+		const result = await scan({ files });
+		expect(result.exitCode).toBe(4);
+		expect(result.data).toMatchObject({ totalFiles: 3, totalUnpinned: 1 });
+		expect(result.stdout).toContain(`Called from ${entry}:3 → ${called}:4`);
+		expect(result.stdout).not.toContain("unrelated");
+		const nested = await traceLocal({ files: [entry] });
+		expect(nested.map((item) => item.file)).toEqual([entry, called, shared]);
+		expect(nested).toEqual(await traceLocal({ files: [...files].reverse() }));
+		expect(fetch).not.toHaveBeenCalled();
+	});
+
+	it("accepts an action-only root and keeps invalid or unreachable manifests incomplete", async () => {
+		await write(shared, action("./other"));
+		const options = { files: [shared] };
+		const missing = await scan(options);
+		expect(missing.exitCode).toBe(1);
+		expect(missing.stderr).toContain(`${shared}:4`);
+		await write("other/action.yml", action(`org/tool@${sha}`));
+		expect((await scan(options)).exitCode).toBe(0);
+		const ignored = await scan({ ...options, ignoreFiles: ["other/**"] });
+		expect(ignored.exitCode).toBe(1);
+		expect(ignored.stderr).toContain("Ignored local target");
+		await write("other/action.yml", "runs: {using: unknown}");
+		expect((await scan(options)).stderr).toContain("Unsupported local target");
+		await write(shared, job("org/task@v1"));
+		const invalid = await scan(options);
+		expect(invalid.exitCode).toBe(1);
+		expect(invalid.stderr).toContain("action manifest");
+	});
+
+	it("checks all root selections before reading any workflow", async () => {
+		await write(workflow, job("./missing"));
+		const read = vi.spyOn(WorkflowScanner.prototype, "scanFiles");
+		await expect(traceLocal({ files: [workflow, shared] })).rejects.toThrow(
+			/file not found/,
+		);
+		await expect(
+			traceLocal({ files: [workflow], ignoreFiles: ["build.yml"] }),
+		).rejects.toThrow(/ignored/);
+		await expect(traceLocal({ files: [] })).rejects.toThrow(/at least one/);
+		expect(read).not.toHaveBeenCalled();
 	});
 
 	it("rejects cycles even if their targets were already independently discovered", async () => {

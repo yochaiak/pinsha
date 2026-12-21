@@ -4,6 +4,7 @@ import { Minimatch } from "minimatch";
 
 const workflows = ".github/workflows";
 const actions = ".github/actions";
+const workflowName = /\.ya?ml$/i;
 const manifestName = /^action\.ya?ml$/;
 
 /** Keep scan keys portable and never let an explicit input change the root. */
@@ -118,7 +119,7 @@ export class RepositoryDiscovery {
 				if (
 					manifests
 						? !manifestName.test(entry.name)
-						: !/\.ya?ml$/i.test(entry.name)
+						: !workflowName.test(entry.name)
 				)
 					continue;
 				files.add(repositoryPath(await this.check(file, false)));
@@ -140,6 +141,31 @@ export class RepositoryDiscovery {
 		const dir = await this.directory(input, "Workflow");
 		const files = new Set<string>();
 		await this.walk(dir, files, false);
+		return [...files].sort();
+	}
+
+	/** Exact selections must all be usable. Never widen to adjacent files or silently skip a requested input. */
+	async selectedFiles(inputs: string[]): Promise<string[]> {
+		if (!inputs.length) throw new Error("--file requires at least one path.");
+		const files = new Set<string>();
+		for (const input of inputs) {
+			const file = repositoryPath(input);
+			const name = path.posix.basename(file);
+			const workflow =
+				file.startsWith(`${workflows}/`) && workflowName.test(name);
+			if (/[\\/]\.?$/.test(input) || (!workflow && !manifestName.test(name)))
+				throw new Error(
+					`--file requires a .yml or .yaml file under ${workflows}, or an action.yml or action.yaml manifest: ${input}`,
+				);
+			if (files.has(file)) continue;
+			if (this.isIgnored(file))
+				throw new Error(`Selected file is ignored by ignoreFiles: ${file}`);
+			if (!(await this.exists(file, false)))
+				throw new Error(
+					`Selected file not found: ${file}. Check the path and its exact case.`,
+				);
+			files.add(file);
+		}
 		return [...files].sort();
 	}
 

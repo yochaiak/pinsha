@@ -70,6 +70,63 @@ describe("repository discovery", () => {
 		expect(await discovery.files()).toEqual([".github/workflows/ci.yml"]);
 	});
 
+	it("selects only exact workflow and manifest paths without walking adjacent directories", async () => {
+		const expected = [
+			".github/workflows/action.yml",
+			".github/workflows/sub/CI.yaml",
+			"action.yaml",
+			"tools/build job/action.yml",
+		];
+		await Promise.all(
+			[
+				...expected,
+				".github/workflows/other.yml",
+				".github/actions/task/action.yml",
+				"action.yml",
+			].map(put),
+		);
+		const requested = [
+			...[...expected].reverse(),
+			"./action.yaml",
+			".github//workflows/./action.yml",
+			join("tools", "build job", "action.yml"),
+		];
+		vi.mocked(fs.readdir).mockClear();
+		expect(await discovery.selectedFiles(requested)).toEqual(expected);
+		expect(fs.readdir).not.toHaveBeenCalled();
+	});
+
+	it("fails the entire selection for ignored, missing, mis-cased or unsupported files", async () => {
+		const workflow = ".github/workflows/ci.yml";
+		const action = "Tools/action.yml";
+		await Promise.all([workflow, action, ".github/dependabot.yml"].map(put));
+		const ignored = new RepositoryDiscovery(["ci.yml", "Tools/**"], root);
+		for (const file of [workflow, action])
+			await expect(ignored.selectedFiles([file])).rejects.toThrow(
+				/ignored by ignoreFiles/,
+			);
+		for (const file of ["missing/action.yml", "tools/action.yml"])
+			await expect(discovery.selectedFiles([workflow, file])).rejects.toThrow(
+				/file not found.*exact case/,
+			);
+		await expect(discovery.selectedFiles([])).rejects.toThrow(/at least one/);
+		for (const file of [
+			".github/dependabot.yml",
+			".github/workflows-backup/ci.yml",
+			".github/workflows/notes.txt",
+			"Tools/action.yaml/",
+			"Tools/action.yml/.",
+			"Tools/Action.yml",
+		])
+			await expect(discovery.selectedFiles([workflow, file])).rejects.toThrow(
+				/--file requires/,
+			);
+		await fs.mkdir(join(root, "directory/action.yml"), { recursive: true });
+		await expect(
+			discovery.selectedFiles(["directory/action.yml"]),
+		).rejects.toThrow(/regular file/);
+	});
+
 	it("honors both repository-relative globs and existing workflow-relative globs", async () => {
 		for (const file of [
 			".github/workflows/ci.yml",
@@ -137,6 +194,9 @@ describe("repository discovery", () => {
 		"dir/line\nbreak/action.yml",
 	])("rejects ambiguous or outside input %j", async (file) => {
 		await expect(discovery.find(file)).rejects.toThrow(/repository-relative/);
+		await expect(discovery.selectedFiles([file])).rejects.toThrow(
+			/repository-relative/,
+		);
 	});
 
 	it.each([".github", ".github/actions/link", "custom/link"])(
@@ -154,6 +214,9 @@ describe("repository discovery", () => {
 				/symbolic link/,
 			);
 			await expect(
+				discovery.selectedFiles([`${dir}/action.yml`]),
+			).rejects.toThrow(/symbolic link/);
+			await expect(
 				discovery.files(dir.startsWith("custom") ? [`${dir}/action.yml`] : []),
 			).rejects.toThrow(/symbolic link/);
 		},
@@ -168,6 +231,9 @@ describe("repository discovery", () => {
 			await fs.symlink(join(temp, "outside.yml"), join(root, file));
 			await expect(discovery.files()).rejects.toThrow(/symbolic link/);
 			await expect(discovery.find(file)).rejects.toThrow(/symbolic link/);
+			await expect(discovery.selectedFiles([file])).rejects.toThrow(
+				/symbolic link/,
+			);
 		},
 	);
 
