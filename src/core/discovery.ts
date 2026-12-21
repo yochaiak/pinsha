@@ -188,10 +188,14 @@ export class RepositoryDiscovery {
 		if (!git) throw new Error("--changed-from is available only in the CLI.");
 		const eligible = (file: string) =>
 			isWorkflowOrManifest(file) && !this.isIgnored(file);
-		const paths = await git.changedPaths(base, async (file) => {
+		const paths = await git.changedPaths(base, {
+			cwd: this.root,
+			eligible,
 			// Git reports a file replaced by a directory as a deletion. Confirm
 			// there is no unsafe replacement before dropping the old path.
-			if (eligible(file)) await this.find(file);
+			checkDeleted: async (file) => {
+				if (eligible(file)) await this.find(file);
+			},
 		});
 		const selected = paths.filter(eligible);
 		return selected.length ? this.selectedFiles(selected) : [];

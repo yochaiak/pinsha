@@ -67,10 +67,26 @@ describe("Git file selection", () => {
 		});
 		expect(changedPaths).toHaveBeenCalledExactlyOnceWith(
 			options.changedFrom,
-			expect.any(Function),
+			expect.objectContaining({ cwd: process.cwd() }),
 		);
 		expect(results.map(({ file }) => file)).toEqual(selected);
 		expect(results.every((scan) => !scan.parseErrors)).toBe(true);
+	});
+
+	it("asks Git to inspect the same checkout and ignore rules used for file checks", async () => {
+		const checkout = join(root, "other checkout");
+		await write(join(checkout, manifest), composite);
+		await mkdir(join(checkout, workflow), { recursive: true });
+		changedPaths.mockImplementation(async (_, git) => {
+			expect(git?.cwd).toBe(checkout);
+			expect(git?.eligible?.(manifest)).toBe(true);
+			expect(git?.eligible?.(workflow)).toBe(false);
+			expect(git?.eligible?.(".github/workflows/README.md")).toBe(false);
+			await git?.checkDeleted?.(workflow);
+			return [manifest];
+		});
+		const discovery = new RepositoryDiscovery(["ci.yml"], checkout);
+		expect(await discovery.changedFiles("HEAD")).toEqual([manifest]);
 	});
 
 	it("never widens an empty, unrelated or ignored change set to the workflow directory", async () => {
@@ -168,8 +184,8 @@ describe("Git file selection", () => {
 	});
 
 	it("skips real deletions but refuses directories and linked parents replacing deleted files", async () => {
-		changedPaths.mockImplementation(async (_, checkDeleted) => {
-			await checkDeleted?.(manifest);
+		changedPaths.mockImplementation(async (_, git) => {
+			await git?.checkDeleted?.(manifest);
 			return [];
 		});
 		const discovery = new RepositoryDiscovery();
