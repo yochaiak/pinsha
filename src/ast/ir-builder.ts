@@ -8,6 +8,7 @@ import {
 	type YAMLError,
 	type YAMLMap,
 } from "yaml";
+import type { SourcePosition } from "../types/index.js";
 import { parseActionString } from "../utils/action-key.js";
 import { offsetToPosition } from "../utils/position-mapper.js";
 import { classifyRef } from "../utils/ref-classifier.js";
@@ -96,16 +97,19 @@ function parseUses(
 }
 
 export class IRBuilder {
-	build(cached: CachedDocument): { actions: ActionRef[]; errors: string[] } {
+	build(cached: CachedDocument) {
 		const actions: ActionRef[] = [];
 		const errors: string[] = [];
+		const positions = new Map<string, SourcePosition>();
 		// Avoid copying source lines (which can contain secrets) to CI output.
 		const diagnostic = (error: YAMLError) => {
 			const { line, column } = offsetToPosition(
 				error.pos[0],
 				cached.lineCounter,
 			);
-			return `YAML ${error.code} at line ${line}, column ${column}: ${error.message}`;
+			const message = `YAML ${error.code} at line ${line}, column ${column}: ${error.message}`;
+			positions.set(message, { line, column });
+			return message;
 		};
 		if ("empty" in cached.docs)
 			errors.push(...cached.docs.errors.map(diagnostic));
@@ -123,7 +127,7 @@ export class IRBuilder {
 				);
 			}
 		});
-		return { actions, errors };
+		return { actions, errors, positions };
 	}
 
 	private processDocument(

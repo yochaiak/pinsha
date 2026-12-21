@@ -85,6 +85,35 @@ describe("scan", () => {
 		).toBe(1);
 	});
 
+	it("sends only in-scope findings to annotations when saving a strict report", async () => {
+		vi.stubEnv("GITHUB_WORKSPACE", workflowsPath);
+		try {
+			const outputFile = join(workflowsPath, "report.json");
+			await scanCommand({
+				workflowsPath,
+				githubAnnotations: true,
+				strictMode: true,
+				outputFormat: "json",
+				outputFile,
+			});
+			expect(process.exitCode).toBe(4);
+			expect(console.log).not.toHaveBeenCalled();
+			const stream = vi
+				.mocked(console.error)
+				.mock.calls.flat()
+				.filter((line) => String(line).startsWith("::"));
+			expect(stream).toHaveLength(1);
+			expect(stream[0]).toMatch(
+				/^::error file=ci\.yml,line=5,col=15::.*other\/tool@v2/,
+			);
+			expect(
+				JSON.parse(await fs.readFile(outputFile, "utf8")).report.totalUnpinned,
+			).toBe(1);
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+
 	it("respects inclusion and exclusion and labels ignored action kinds", async () => {
 		const result = await new ScanCommand({
 			workflowsPath,

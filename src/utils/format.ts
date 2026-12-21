@@ -21,3 +21,11 @@ export function markdownCode(value: string): string {
 export function formatCoverage(coverage: number | null): string {
 	return coverage === null ? "N/A" : `${coverage}%`;
 }
+
+/** The Actions runner recognizes current command prefixes after leading space,
+ * and legacy commands anywhere on a line. Use JSON-safe escapes for log output. */
+export function escapeRunnerLog(text: string): string {
+	return text
+		.replaceAll("##[", "#\\u0023[")
+		.replace(/^([^\S\r\n]*)::/gm, "$1\\u003a:");
+}

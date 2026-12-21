@@ -114,6 +114,40 @@ test("strict scan still emits a single JSON document and sends diagnostics to st
 	assert.equal(report.summary.pinCoverage, 0);
 });
 
+test("annotations are opt-in and remain separate from reports and exit codes", (t) => {
+	const { run, write } = project(t);
+	const scan = ["scan", "--strict-mode", "-o", "json"];
+	const plain = run(scan, { status: 4 });
+	assert.equal(plain.stderr, "");
+	const annotated = run([...scan, "--github-annotations"], { status: 4 });
+	assert.deepEqual(
+		JSON.parse(annotated.stdout).report.results,
+		JSON.parse(plain.stdout).report.results,
+	);
+	assert.match(
+		annotated.stderr,
+		/^::error file=\.github\/workflows\/build.yml,line=4,col=15::.*demo\/tools\/setup@v1/,
+	);
+
+	write(".pinsha.yml", "githubAnnotations: true\n");
+	const markdown = run(["scan", "-c", ".pinsha.yml", "-o", "markdown"]);
+	assert.match(markdown.stderr, /^::warning file=/);
+	assert.doesNotMatch(markdown.stdout, /::warning/);
+	assert.match(markdown.stdout, /Pinsha workflow report/);
+
+	write(workflow, source.replace("@v1", `@${sha}`));
+	assert.equal(run([...scan, "--github-annotations"]).stderr, "");
+	write(workflow, "name: test\njobs: [");
+	const broken = run(["scan", "--github-annotations", "-o", "json"], {
+		status: 1,
+	});
+	assert.match(
+		broken.stderr,
+		/^::error file=\.github\/workflows\/build.yml,line=2,col=\d+::.*YAML/,
+	);
+	assert.ok(JSON.parse(broken.stdout).report.results[0].parseErrors.length);
+});
+
 test("explicit flags override environment variables, which override config files", (t) => {
 	const { run, write } = project(t);
 	write("custom workflows/ci.yaml", source.replace("@v1", `@${sha}`));

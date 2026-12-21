@@ -1,11 +1,13 @@
 import type { Reporter } from "../reporters/base-reporter.js";
 import { ConsoleReporter } from "../reporters/console-reporter.js";
+import { formatGitHubAnnotations } from "../reporters/github-annotations.js";
 import { JsonReporter } from "../reporters/json-reporter.js";
 import { MarkdownReporter } from "../reporters/markdown-reporter.js";
 import type { CLIOptions, ScanReport } from "../types/index.js";
 import type { ScanCommandResult } from "../utils/command-result.js";
 import { exitManager } from "../utils/exit-manager.js";
 import { checkReportPath, writeAtomic } from "../utils/file-utils.js";
+import { escapeRunnerLog } from "../utils/format.js";
 import { ConsoleLogger, type Logger } from "../utils/logger.js";
 import { getMetrics } from "../utils/report-metrics.js";
 import { sanitizeError } from "../utils/sanitize.js";
@@ -74,7 +76,15 @@ export class ScanCommand {
 				await writeAtomic(outputFile, `${output}\n`);
 				this.logger.success(`Report saved to ${outputFile}`);
 			} else {
-				console.log(output);
+				console.log(escapeRunnerLog(output));
+			}
+			if (this.options.githubAnnotations) {
+				for (const line of formatGitHubAnnotations(
+					results,
+					this.options.strictMode,
+				)) {
+					this.logger.info(line);
+				}
 			}
 			checkParseErrors(results);
 			if (!results.length && this.options.strictMode)

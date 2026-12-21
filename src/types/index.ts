@@ -29,12 +29,20 @@ export interface PinnedAction extends GitHubAction {
 	originalVersion: string;
 }
 
+// Keep parser positions available to CLI reporters without adding fields to JSON.
+export const parseErrorPositions = Symbol("parseErrorPositions");
+export interface SourcePosition {
+	line: number;
+	column: number;
+}
+
 export interface ScanResult {
 	file: string;
 	actions: Array<GitHubAction>;
 	unpinnedCount: number;
 	pinnedCount: number;
 	parseErrors?: Array<string>;
+	[parseErrorPositions]?: ReadonlyMap<string, SourcePosition>;
 }
 
 export interface ScanReport {
@@ -73,6 +81,7 @@ export interface ConfigOptions {
 	excludeActions?: Array<string>;
 	includeOnlyActions?: Array<string>;
 	outputFormat?: "json" | "markdown" | "console";
+	githubAnnotations?: boolean;
 	outputFile?: string;
 	dryRun?: boolean;
 	verbose?: boolean;

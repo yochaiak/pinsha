@@ -1,6 +1,6 @@
-import { getPackageMetadata } from "./utils/version.js";
 import { Command, Option } from "commander";
 import type { CLIOptions } from "./types/index.js";
+import { getPackageMetadata } from "./utils/version.js";
 
 async function optionsFor(command: Command): Promise<CLIOptions> {
 	const {
@@ -86,6 +86,7 @@ Examples:
 			);
 	}
 	workflows("scan", "Report floating references without contacting GitHub")
+		.option("--github-annotations", "Emit GitHub Actions annotations on stderr")
 		.addOption(
 			new Option("-o, --output-format <format>", "Report format").choices([
 				"console",

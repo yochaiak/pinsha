@@ -5,7 +5,11 @@ import { parseWorkflow } from "../ast/document-registry.js";
 import { IRBuilder } from "../ast/ir-builder.js";
 import type { ActionRef } from "../ast/types.js";
 import { ScannerVisitor } from "../ast/visitor.js";
-import type { GitHubAction, ScanResult } from "../types/index.js";
+import {
+	type GitHubAction,
+	parseErrorPositions,
+	type ScanResult,
+} from "../types/index.js";
 import { filterActions } from "../utils/action-filter.js";
 import { mapLimit } from "../utils/concurrency.js";
 import { readWorkflow } from "../utils/file-utils.js";
@@ -66,7 +70,7 @@ export class WorkflowScanner {
 		return mapLimit(files, this.options.maxConcurrency ?? 8, async (file) => {
 			const content = await readWorkflow(file);
 			const cached = parseWorkflow(content);
-			const { actions, errors } = this.irBuilder.build(cached);
+			const { actions, errors, positions } = this.irBuilder.build(cached);
 			const selected = filterActions(actions, this.options);
 			const stats = new ScannerVisitor({
 				filePath: file,
@@ -79,7 +83,10 @@ export class WorkflowScanner {
 				actions: selected.map(toGitHubAction),
 				unpinnedCount: stats.unpinned,
 				pinnedCount: stats.pinned,
-				...(errors.length > 0 && { parseErrors: errors }),
+				...(errors.length > 0 && {
+					parseErrors: errors,
+					[parseErrorPositions]: positions,
+				}),
 			};
 		});
 	}
