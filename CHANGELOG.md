@@ -2,12 +2,13 @@
 
 ## Unreleased
 
-## 1.5.0 · 2026-12-21
+## 1.5.1 · 2026-12-21
 
 - Export offline SARIF 2.1.0 reports for GitHub code scanning and other SARIF consumers.
 - Use GitHub Actions job summaries and step outputs to see scan totals and baseline changes.
+- Point the guide's Action examples at the tested reporting bundle.
 
-[Release notes](https://github.com/yochaiak/pinsha/releases/tag/v1.5.0)
+[Release notes](https://github.com/yochaiak/pinsha/releases/tag/v1.5.1)
 
 ## 1.4.0 · 2026-12-21
 
