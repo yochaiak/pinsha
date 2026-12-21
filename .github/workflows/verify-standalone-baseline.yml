@@ -1,0 +1,33 @@
+name: Verify standalone Action baseline
+on:
+  pull_request:
+    branches: [verify/v1.4-baseline-base]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the base revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: trusted
+          persist-credentials: false
+          sparse-checkout: fixtures/standalone
+          sparse-checkout-cone-mode: false
+      - name: Check out the pull request merge
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: candidate
+          persist-credentials: false
+          sparse-checkout: fixtures/standalone
+          sparse-checkout-cone-mode: false
+      - name: Check the fixture checkouts
+        run: test ! -e candidate/package.json && test ! -e trusted/package.json
+      - uses: yochaiak/pinsha@0ba2c648151adf8a6fc2d0450ccc1683059f4943 # v1.4 candidate
+        with:
+          workspace-path: candidate
+          baseline-workspace: trusted
+          workflows-path: fixtures/standalone/workflows
