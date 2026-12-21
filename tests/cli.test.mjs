@@ -428,6 +428,103 @@ test("target existence is opt-in, case-sensitive and separate from commit-only v
 	assert.match(found.stderr, /Found Setup\/action\.yaml/);
 });
 
+test("validation JSON matches its stable contract on stdout and in an atomic report", (t) => {
+	const { run, write, read } = project(t);
+	write(
+		workflow,
+		`jobs:
+  test:
+    steps:
+      - uses: demo/tools@${sha}
+      - uses: demo/tools/Missing@${sha}
+      - uses: demo/private@${sha}
+      - uses: demo/denied@${sha}
+      - uses: demo/limited@${sha}
+      - uses: demo/tools@v1
+      - uses: \${{ matrix.action }}
+      - uses: ./local
+      - uses: docker://alpine:latest
+`,
+	);
+	const tree = "b".repeat(40);
+	write(
+		"github.mjs",
+		`
+		globalThis.fetch = async url => {
+			const api = "https://api.github.com/repos/demo/";
+			if (url === api + "tools/git/commits/${sha}") {
+				return Response.json({sha: "${sha}",tree:{sha:"${tree}"},message:"raw-response"});
+			}
+			if (url === api + "tools/git/trees/${tree}") {
+				return Response.json({sha:"${tree}",truncated:false,tree:[{path:"action.yml",sha:"${sha}",type:"blob",mode:"100644"}]});
+			}
+			const status = url.includes("/limited/") ? 429 : url.includes("/denied/") ? 401 : 404;
+			return Response.json({message:"raw-response " + process.env.GITHUB_TOKEN}, {
+				status, headers: {"retry-after":"42","x-request-id":"sensitive"},
+			});
+		};
+	`,
+	);
+	const expected = JSON.parse(
+		readFileSync(new URL("tests/fixtures/validation-v1.json", root), "utf8"),
+	);
+	expected.generator.version = pkg.version;
+	const options = {
+		offlineAPI: true,
+		env: { GITHUB_TOKEN: "private-test-token" },
+	};
+	const args = [
+		"validate",
+		"--check-targets",
+		"-o",
+		"json",
+		"--max-concurrency",
+		"1",
+	];
+	const strict = run([...args, "--strict-mode", "--verbose"], {
+		...options,
+		status: 4,
+	});
+	assert.deepEqual(JSON.parse(strict.stdout), expected);
+	assert.match(strict.stderr, /\[authentication_failed\]/);
+	assert.match(strict.stderr, /Retry in 42s/);
+	assert.doesNotMatch(
+		strict.stderr + strict.stdout,
+		/private-test-token|raw-response|sensitive/,
+	);
+	assert.equal(run(args, options).stdout, strict.stdout);
+	const filename = "reports dir/validation.json";
+	const saved = run([...args, "--strict-mode", "-f", filename], {
+		...options,
+		status: 4,
+	});
+	assert.equal(saved.stdout, "");
+	assert.equal(read(filename), strict.stdout);
+	assert.match(saved.stderr, /Report saved/);
+});
+
+test("an input failure emits incomplete validation JSON and prevents network checks", (t) => {
+	const { run, write, read } = project(t);
+	write("github.mjs", "globalThis.fetch = () => process.exit(99);");
+	write(workflow, source.replace("@v1", `@${sha}`));
+	const malformed = ".github/workflows/invalid.yml";
+	write(malformed, "jobs: [");
+	const args = ["validate", "--output-format", "json", "--strict-mode"];
+	const offline = { status: 1, offlineAPI: true };
+	const output = run(args, offline);
+	const { report } = JSON.parse(output.stdout);
+	assert.equal(report.complete, false);
+	assert.deepEqual(report.results, []);
+	assert.equal(report.totals.verified, 0);
+	assert.equal(report.errors[0].code, "input_error");
+	assert.equal(report.errors[0].file, malformed);
+	assert.match(output.stderr, /Cannot parse/);
+	const collision = run([...args, "--output-file", malformed], offline);
+	assert.equal(collision.stdout, "");
+	assert.match(collision.stderr, /Cannot overwrite/);
+	assert.equal(read(malformed), "jobs: [");
+});
+
 test("pin and validate explain API failures on stderr without exposing request data", (t) => {
 	const { run, write, read } = project(t);
 	const env = { GITHUB_TOKEN: "private-test-token" };

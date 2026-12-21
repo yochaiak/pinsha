@@ -108,6 +108,10 @@ describe("command dispatch", () => {
 	it("supports filters on validate", async () => {
 		await run(
 			"validate",
+			"-o",
+			"json",
+			"--output-file",
+			"validation.json",
 			"--exclude-actions",
 			"foo/*",
 			"bar/*",
@@ -117,6 +121,8 @@ describe("command dispatch", () => {
 		);
 		expect(validateCommand).toHaveBeenCalledWith(
 			expect.objectContaining({
+				outputFormat: "json",
+				outputFile: "validation.json",
 				excludeActions: ["foo/*", "bar/*"],
 				includeOnlyActions: ["*/setup"],
 				verbose: true,

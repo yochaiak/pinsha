@@ -183,6 +183,13 @@ Examples:
 			await updateCommand({ repository, from, to }, options);
 		});
 	workflows("validate", "Check full commit SHAs against the GitHub API")
+		.addOption(
+			new Option(
+				"-o, --output-format <format>",
+				"Validation report format",
+			).choices(["console", "json"]),
+		)
+		.option("-f, --output-file <path>", "Write the validation report to a file")
 		.option(
 			"--check-targets",
 			"Also check that the action manifest or reusable workflow file exists",

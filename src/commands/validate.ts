@@ -1,15 +1,22 @@
 import { ActionValidator } from "../core/validator.js";
+import {
+	ValidationJsonReporter,
+	validationText,
+} from "../reporters/validation-json.js";
 import { describeFailure } from "../resolvers/lookup-failure.js";
 import type {
 	CLIOptions,
 	GitHubAction,
 	LookupFailure,
+	ScanResult,
 } from "../types/index.js";
 import type { ValidateCommandResult } from "../utils/command-result.js";
 import { exitManager } from "../utils/exit-manager.js";
+import { checkReportPath, writeAtomic } from "../utils/file-utils.js";
+import { escapeRunnerLog } from "../utils/format.js";
 import { ConsoleLogger, type Logger } from "../utils/logger.js";
 import { actionStatus } from "../utils/report-metrics.js";
-import { sanitizeError } from "../utils/sanitize.js";
+import { getPackageVersion } from "../utils/version.js";
 import { checkParseErrors, scanWorkflows } from "./workflows.js";
 
 export function verificationError(
@@ -33,6 +40,28 @@ export class ValidateCommand {
 		private readonly logger: Logger = new ConsoleLogger(options.verbose),
 	) {}
 
+	private async emit(
+		output: string,
+		files: ScanResult[] | undefined,
+	): Promise<void> {
+		const { outputFile } = this.options;
+		if (!outputFile) {
+			console.log(escapeRunnerLog(output));
+			return;
+		}
+		// A failed read leaves us without a complete list of input identities.
+		if (!files && /\.ya?ml$/i.test(outputFile)) {
+			throw new Error(
+				"Cannot safely write a report to a YAML path after an input read failure.",
+			);
+		}
+		await checkReportPath(outputFile, files ?? []);
+		await writeAtomic(outputFile, `${output}\n`);
+		this.logger.success(
+			validationText(`Report saved to ${outputFile}`, this.options.githubToken),
+		);
+	}
+
 	async execute(): Promise<ValidateCommandResult> {
 		const result: ValidateCommandResult = {
 			success: false,
@@ -40,14 +69,26 @@ export class ValidateCommand {
 			data: { valid: 0, unpinned: 0, invalid: 0, skipped: 0, offenders: [] },
 		};
 		const { data } = result;
+		const redact = (value: unknown) =>
+			validationText(value, this.options.githubToken);
 		try {
 			this.logger.debugOptions("Validating workflows", this.options);
-			const results = await scanWorkflows(this.options);
-			checkParseErrors(results);
-			if (!results.length) {
-				if (this.options.strictMode)
-					throw new Error("No workflow files found.");
-				this.logger.warn("No workflow files found.");
+			const json =
+				this.options.outputFormat === "json"
+					? new ValidationJsonReporter(await getPackageVersion(), this.options)
+					: undefined;
+			let results: ScanResult[] | undefined;
+			try {
+				results = await scanWorkflows(this.options);
+				checkParseErrors(results);
+				if (!results.length) {
+					if (this.options.strictMode)
+						throw new Error("No workflow files found.");
+					this.logger.warn("No workflow files found.");
+				}
+			} catch (error) {
+				if (json) await this.emit(json.generate(results, data, false), results);
+				throw error;
 			}
 
 			// Count each use while verifying each distinct target only once.
@@ -67,15 +108,20 @@ export class ValidateCommand {
 				const check = key ? checks.get(key) : undefined;
 				if (status === "Skipped") {
 					data.skipped++;
-					this.logger.debug(`Skipped ${location}`);
+					json?.add(file, action, "skipped");
+					this.logger.debug(redact(`Skipped ${location}`));
 				} else if (check && "sha" in check) {
 					data.valid++;
+					json?.add(file, action, "verified", check);
 					this.logger.debug(
-						`Verified ${location}${check.target ? `  Found ${check.target}` : ""}`,
+						redact(
+							`Verified ${location}${check.target ? `  Found ${check.target}` : ""}`,
+						),
 					);
 				} else {
 					const issue = key ? "invalid" : "unpinned";
 					data[issue]++;
+					json?.add(file, action, key ? "unverified" : "unpinned", check);
 					data.offenders.push({
 						file,
 						action: action.uses,
@@ -84,19 +130,18 @@ export class ValidateCommand {
 						...check,
 					});
 					if (!check) {
-						this.logger.warn(`${status}  ${location}`);
+						this.logger.warn(redact(`${status}  ${location}`));
 						continue;
 					}
-					this.logger.warn(verificationError(action, location, check));
+					this.logger.warn(redact(verificationError(action, location, check)));
 				}
 			}
 
 			const label = this.options.checkTargets
 				? "Commit and target existence  ·  "
 				: "";
-			console.log(
-				`${label}Verified ${data.valid}  ·  Unpinned ${data.unpinned}  ·  Unverified ${data.invalid}  ·  Skipped ${data.skipped}`,
-			);
+			const summary = `${label}Verified ${data.valid}  ·  Unpinned ${data.unpinned}  ·  Unverified ${data.invalid}  ·  Skipped ${data.skipped}`;
+			await this.emit(json?.generate(results, data, true) ?? summary, results);
 			result.exitCode = exitManager.setExitCode({
 				command: "validate",
 				strictMode: this.options.strictMode ?? false,
@@ -105,7 +150,7 @@ export class ValidateCommand {
 			});
 			result.success = result.exitCode === 0;
 		} catch (error) {
-			result.error = sanitizeError(error);
+			result.error = redact(error);
 			this.logger.error(result.error);
 			result.exitCode = exitManager.setExitCode({
 				command: "validate",
