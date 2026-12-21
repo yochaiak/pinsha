@@ -6,6 +6,13 @@ import type { ActionRef } from "./types.js";
 const exactSemver =
 	/^v?(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
+export function isExactVersion(tag: string): boolean {
+	const version = exactSemver.exec(tag);
+	return Boolean(
+		version && !version[1]?.split(".").some((part) => /^0\d+$/.test(part)),
+	);
+}
+
 export function planVersionComment(
 	action: ActionRef,
 	ref: string,
@@ -16,8 +23,7 @@ export function planVersionComment(
 	if (kind === "branch") return { skipped: "Resolved to a branch." };
 	if (kind !== "tag") return { skipped: "No verified tag." };
 	const tag = ref.replace(/^refs\/tags\//, "");
-	const version = exactSemver.exec(tag);
-	if (!version || version[1]?.split(".").some((part) => /^0\d+$/.test(part)))
+	if (!isExactVersion(tag))
 		return { skipped: "Tag is not an exact SemVer release." };
 
 	const { inFlow, anchorName, style, valueRange } = action.binding;

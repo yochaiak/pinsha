@@ -1,13 +1,31 @@
-import { ActionValidator, type CheckResult } from "../core/validator.js";
+import { ActionValidator } from "../core/validator.js";
 import { describeFailure } from "../resolvers/lookup-failure.js";
-import type { CLIOptions, GitHubAction } from "../types/index.js";
+import type {
+	CLIOptions,
+	GitHubAction,
+	LookupFailure,
+} from "../types/index.js";
 import type { ValidateCommandResult } from "../utils/command-result.js";
-import { mapLimit } from "../utils/concurrency.js";
 import { exitManager } from "../utils/exit-manager.js";
 import { ConsoleLogger, type Logger } from "../utils/logger.js";
 import { actionStatus } from "../utils/report-metrics.js";
 import { sanitizeError } from "../utils/sanitize.js";
 import { checkParseErrors, scanWorkflows } from "./workflows.js";
+
+export function verificationError(
+	action: GitHubAction,
+	location: string,
+	check: LookupFailure & { target?: string },
+): string {
+	const scope = check.target ? ` target ${check.target}` : "";
+	const reason =
+		check.target && check.code === "unresolved_ref"
+			? action.kind === "reusable-workflow"
+				? "Expected a regular .yml or .yaml file directly in .github/workflows. Check the path and case."
+				: "Expected a regular action manifest. Check the directory and case."
+			: describeFailure(check);
+	return `Could not verify${scope}  ${location}  [${check.code}] ${reason}`;
+}
 
 export class ValidateCommand {
 	constructor(
@@ -43,14 +61,7 @@ export class ValidateCommand {
 					return { file, action, status, key };
 				}),
 			);
-			const checks = new Map<string, CheckResult>();
-			await mapLimit(
-				[...targets],
-				this.options.maxConcurrency ?? 5,
-				async ([key, action]) => {
-					checks.set(key, await validator.check(action));
-				},
-			);
+			const checks = await validator.checkAll(targets);
 			for (const { file, action, status, key } of entries) {
 				const location = `${file}:${action.line}  ${action.uses}`;
 				const check = key ? checks.get(key) : undefined;
@@ -76,16 +87,7 @@ export class ValidateCommand {
 						this.logger.warn(`${status}  ${location}`);
 						continue;
 					}
-					const scope = check.target ? ` target ${check.target}` : "";
-					const reason =
-						check.target && check.code === "unresolved_ref"
-							? action.kind === "reusable-workflow"
-								? "Expected a regular .yml or .yaml file directly in .github/workflows. Check the path and case."
-								: "Expected a regular action manifest. Check the directory and case."
-							: describeFailure(check);
-					this.logger.warn(
-						`Could not verify${scope}  ${location}  [${check.code}] ${reason}`,
-					);
+					this.logger.warn(verificationError(action, location, check));
 				}
 			}
 

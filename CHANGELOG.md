@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 1.4.0 · 2026-12-21
+
+- Preview a deliberate update from an existing pin to one exact tag or full commit SHA with `pinsha update`.
+- Let the standalone GitHub Action compare the pull request checkout with a separate trusted base checkout, without installing project dependencies.
+
+[Release notes](https://github.com/yochaiak/pinsha/releases/tag/v1.4.0)
+
 ## 1.3.0 · 2026-12-21
 
 - Scan repository workflow files and local action manifests together with `scan --repository`.

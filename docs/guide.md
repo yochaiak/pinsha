@@ -9,7 +9,7 @@ Use Node.js 22.12 or newer. From the root of your project, install [`@yochaiak/p
 If you installed the original v1.0.0 GitHub archive, run `npm uninstall pinsha` before installing the scoped package. Both provide the same executable.
 
 ```sh
-npm install -D "@yochaiak/pinsha@1.3.0"
+npm install -D "@yochaiak/pinsha@1.4.0"
 npx pinsha --version
 ```
 
@@ -17,10 +17,10 @@ Commit `package.json` and `package-lock.json` so teammates and CI install the sa
 
 ### Install from GitHub
 
-[GitHub Releases](https://github.com/yochaiak/pinsha/releases/tag/v1.3.0) provides the same package and a SHA-256 checksum. If you prefer to install directly from GitHub, use the following command.
+[GitHub Releases](https://github.com/yochaiak/pinsha/releases/tag/v1.4.0) provides the same package and a SHA-256 checksum. If you prefer to install directly from GitHub, use the following command.
 
 ```sh
-npm install -D https://github.com/yochaiak/pinsha/releases/download/v1.3.0/yochaiak-pinsha-1.3.0.tgz
+npm install -D https://github.com/yochaiak/pinsha/releases/download/v1.4.0/yochaiak-pinsha-1.4.0.tgz
 ```
 
 ## First run
@@ -122,6 +122,20 @@ npx pinsha pin --annotate-version --patch > pinsha.patch
 ```
 
 A verified exact SemVer tag such as `v7.0.1` can become a same-line comment. Existing comments are preserved. Branches, moving major tags such as `v7` and YAML values where a comment cannot be safely placed still pin when resolvable. Pinsha explains skipped comments on stderr. [How Dependabot handles version comments](https://docs.github.com/en/code-security/reference/supply-chain-security/supported-ecosystems-and-repositories#github-actions)
+
+## Update a reviewed pin
+
+Choose one repository, the full SHA you already use, and an exact version tag or full destination SHA. For example, use the command below to prepare an intentional upgrade of an older `actions/checkout` pin.
+
+```sh
+npx pinsha update actions/checkout \
+  --from 11bd71901bbe5b1630ceea73d27597364c9af683 \
+  --to v7.0.1 --annotate-version > checkout.patch
+```
+
+Pinsha verifies the destination for each matching action or reusable workflow path. It shows affected locations and a commit-comparison link on stderr and writes only the patch to stdout. Inspect the comparison, release notes and patch. When ready, run `git apply --check checkout.patch` and `git apply checkout.patch`. Run strict validation after applying it.
+
+Only the selected repository and old SHA are eligible. Pass `-w` to choose a directory. Existing comments are preserved, so review any comment that referred to the old pin. `--annotate-version` can add the verified exact tag when the line has no comment and the YAML permits a safe edit. A matching SHA already equal to the destination produces no patch and exits 0. A missing match, failed lookup or unsafe edit returns 2.
 
 ## Validate
 
@@ -268,7 +282,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: yochaiak/pinsha@e5bd2b019d7742e3967fb0ff340f205bf5370648 # action/v1.3.0
+      - uses: yochaiak/pinsha@0ba2c648151adf8a6fc2d0450ccc1683059f4943 # action/v1.4.0
 ```
 
 The default `workflows-path` is `.github/workflows`. Set it to another directory relative to the checkout to scan that directory. The `strict-mode` and `github-annotations` inputs default to `true`. Set `strict-mode: "false"` to report findings without failing the check. GitHub-hosted Linux, macOS and Windows runners are covered by the action's smoke tests.
@@ -300,6 +314,38 @@ For a separate online check in a trusted job, use `npx --no-install pinsha valid
 
 ### Enforce only new findings during migration
 
+With the GitHub Action, check out the base revision into a trusted directory and the pull request into a separate candidate directory. Keep both paths relative to the runner workspace. Configure the action to scan from the candidate and compare it with the base. The action scans both checkouts in memory.
+
+```yaml
+name: Check new unpinned actions
+on: [pull_request]
+permissions:
+  contents: read
+jobs:
+  pinsha:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the base revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: trusted
+          persist-credentials: false
+      - name: Check out the pull request merge
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: candidate
+          persist-credentials: false
+      - uses: yochaiak/pinsha@0ba2c648151adf8a6fc2d0450ccc1683059f4943 # action/v1.4.0
+        with:
+          workspace-path: candidate
+          baseline-workspace: trusted
+```
+
+Keep the two checkout roots separate. The optional `workflows-path` is relative to each checkout. The action annotates new findings and reports baseline totals. Protect the workflow and baseline selection through your repository's reviewed CI policy.
+
+#### Use a JSON baseline with the CLI
+
 Generate a baseline with an ordinary JSON scan from the trusted base revision. Compare it with the candidate checkout using the same Pinsha version, working-directory convention, scan scope and policy. `--baseline` reports new, existing and resolved findings. With strict mode, a new floating reference returns exit code 4. Invalid baseline input or an incomplete scan returns exit code 1.
 
 The following workflow checks out both revisions and stores the baseline outside the candidate tree. It installs a fixed Pinsha version in a separate directory and reads workflow files without running project code.
@@ -329,7 +375,7 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - name: Install Pinsha
-        run: npm --prefix "$RUNNER_TEMP/pinsha-tool" install --ignore-scripts --no-audit "@yochaiak/pinsha@1.3.0"
+        run: npm --prefix "$RUNNER_TEMP/pinsha-tool" install --ignore-scripts --no-audit "@yochaiak/pinsha@1.4.0"
       - name: Read the trusted baseline
         working-directory: base
         run: |
@@ -396,7 +442,7 @@ An inline version comment, such as `# v7.0.1` in the example above, keeps the in
 | --- | --- |
 | `0` | Completed. Inspect the report for findings when strict mode is off. |
 | `1` | Invalid input, configuration, YAML, baseline or another command error. Strict and baseline checks also fail if no files match. |
-| `2` | Pinning failed without any successful edits, or patch export withheld an incomplete set of edits. |
+| `2` | Pinning failed without successful edits, patch export withheld incomplete edits, or an exact update found no eligible match or could not be prepared. |
 | `3` | Pinning had both successful and failed edits. Inspect the diff. |
 | `4` | Strict mode found an unpinned reference or validation could not verify a commit. With a scan baseline, only new findings trigger this exit. |
 

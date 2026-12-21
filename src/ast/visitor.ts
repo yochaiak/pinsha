@@ -119,7 +119,8 @@ export class PinPlanVisitor extends IRVisitor<PinPlan> {
 			this.skip(action, action.kind);
 			return;
 		}
-		if (action.sha && /^[a-f0-9]{40}$/i.test(action.sha)) {
+		const { update } = this.context;
+		if (!update && action.sha && /^[a-f0-9]{40}$/i.test(action.sha)) {
 			this.skip(action, "already-pinned");
 			return;
 		}
@@ -145,7 +146,8 @@ export class PinPlanVisitor extends IRVisitor<PinPlan> {
 			return;
 		}
 
-		const ref = action.version || action.ref;
+		// Preserve the literal spelling of a mixed-case SHA for the source edit.
+		const ref = update ? action.uses.slice(-40) : action.version || action.ref;
 		if (!ref) {
 			this.fail(action, "Missing action reference", { code: "unresolved_ref" });
 			return;
@@ -159,7 +161,7 @@ export class PinPlanVisitor extends IRVisitor<PinPlan> {
 			return;
 		}
 		const key = getResolutionKey(action.owner, action.repo, ref);
-		const resolution = this.context.resolutions?.get(key);
+		const resolution = update ?? this.context.resolutions?.get(key);
 		if (resolution && "code" in resolution) {
 			this.fail(action, describeFailure(resolution), resolution);
 			return;
@@ -186,7 +188,12 @@ export class PinPlanVisitor extends IRVisitor<PinPlan> {
 		}
 		const end = valueRange.start + literal.length;
 		const versionComment = this.context.annotateVersion
-			? planVersionComment(action, ref, resolution.kind, this.context.content)
+			? planVersionComment(
+					action,
+					update?.tag ?? ref,
+					resolution.kind,
+					this.context.content,
+				)
 			: undefined;
 		// Include the closing quote in the same edit so the comment stays outside.
 		const tag = versionComment && "tag" in versionComment && versionComment.tag;

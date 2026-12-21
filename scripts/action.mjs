@@ -1,5 +1,7 @@
-import { normalize } from "node:path";
-import { scanCommand } from "../src/commands/scan.ts";
+import { join, normalize } from "node:path";
+import { ScanCommand } from "../src/commands/scan.ts";
+import { RepositoryDiscovery } from "../src/core/discovery.ts";
+import { WorkflowScanner } from "../src/core/scanner.ts";
 import { ConsoleLogger } from "../src/utils/logger.ts";
 import { sanitizeError } from "../src/utils/sanitize.ts";
 
@@ -12,10 +14,9 @@ function booleanInput(name) {
 	throw new Error(`${name} must be true or false.`);
 }
 
-function workflowDirectory() {
-	const input = process.env["INPUT_WORKFLOWS-PATH"] ?? ".github/workflows";
-	// Interpret both separator styles consistently. The scanner separately
-	// rejects symlinks in the selected path and never follows directory links.
+function directoryInput(name, fallback) {
+	const input = process.env[`INPUT_${name.toUpperCase()}`] ?? fallback;
+	// Runner input names and paths are portable across Windows and Unix.
 	const path = input.replaceAll("\\", "/");
 	if (
 		!path.trim() ||
@@ -23,29 +24,71 @@ function workflowDirectory() {
 		path.split("/").some((part) => part !== "." && /[. ]$/.test(part)) ||
 		/[:\p{Cc}\p{Bidi_Control}\u2028\u2029]/u.test(path)
 	) {
-		throw new Error(
-			"workflows-path must be a directory relative to the workspace.",
-		);
+		throw new Error(`${name} must be a directory relative to the workspace.`);
 	}
 	return normalize(path);
+}
+
+function contains(parent, child) {
+	return parent === "." || parent === child || child.startsWith(`${parent}/`);
+}
+
+// Scan each checkout in turn so paths used for matching and annotations
+// never include the runner's checkout prefix.
+async function scanCheckout(root, options) {
+	process.chdir(root);
+	const files = await new RepositoryDiscovery().workflowFiles(
+		options.workflowsPath,
+	);
+	return new WorkflowScanner(undefined, undefined, options).scanFiles(files);
 }
 
 try {
 	if (!process.env.GITHUB_WORKSPACE)
 		throw new Error("Missing GITHUB_WORKSPACE.");
 	process.chdir(process.env.GITHUB_WORKSPACE);
-	// Normalize runner aliases (e.g. /var and /private/var on macOS) for
-	// repository-relative annotation paths in this process only.
-	process.env.GITHUB_WORKSPACE = process.cwd();
+	const workspace = process.cwd();
+	const discovery = new RepositoryDiscovery();
+	const candidate = await discovery.directory(
+		directoryInput("workspace-path", "."),
+		"workspace-path",
+	);
 
 	// Keep the action read-only. Only declared inputs influence the scan,
 	// regardless of checkout configuration, CLI flags or PINSHA_* variables.
-	await scanCommand({
-		workflowsPath: workflowDirectory(),
+	const options = {
+		workflowsPath: directoryInput("workflows-path", ".github/workflows"),
 		strictMode: booleanInput("strict-mode"),
 		githubAnnotations: booleanInput("github-annotations"),
 		maxConcurrency: 5,
-	});
+	};
+	let comparison;
+	if (process.env["INPUT_BASELINE-WORKSPACE"]) {
+		const trusted = await discovery.directory(
+			directoryInput("baseline-workspace"),
+			"baseline-workspace",
+		);
+		if (contains(candidate, trusted) || contains(trusted, candidate))
+			throw new Error(
+				"workspace-path and baseline-workspace must be separate, non-overlapping checkouts.",
+			);
+		let baseline;
+		try {
+			baseline = await scanCheckout(join(workspace, trusted), options);
+		} catch (error) {
+			throw new Error(
+				`Cannot scan baseline-workspace: ${sanitizeError(error)}`,
+			);
+		}
+		const results = await scanCheckout(join(workspace, candidate), options);
+		comparison = { results, baseline };
+	} else {
+		process.chdir(join(workspace, candidate));
+	}
+	// Normalize runner aliases (e.g. /var and /private/var on macOS) for
+	// repository-relative annotation paths in this process only.
+	process.env.GITHUB_WORKSPACE = process.cwd();
+	await new ScanCommand(options).execute(comparison);
 } catch (error) {
 	new ConsoleLogger().error(sanitizeError(error));
 	process.exitCode = 1;

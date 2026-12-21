@@ -23,3 +23,19 @@ jobs:
           persist-credentials: false
       - name: Scan this repository without installing any packages
         uses: ./
+      - name: Stage the same floating reference in two separate directories
+        id: fixtures
+        shell: bash
+        run: |
+          root=$(mktemp -d pinsha-comparison.XXXXXXXX)
+          for checkout in base candidate; do
+            dir="$root/$checkout/.github/workflows"
+            mkdir -p "$dir"
+            printf '%s\n' 'jobs:' '  build:' '    steps:' '      - uses: demo/setup@v1' > "$dir/build.yml"
+          done
+          echo "root=$root" >> "$GITHUB_OUTPUT"
+      - name: Accept the known finding with a trusted baseline
+        uses: ./
+        with:
+          workspace-path: ${{ steps.fixtures.outputs.root }}/candidate
+          baseline-workspace: ${{ steps.fixtures.outputs.root }}/base

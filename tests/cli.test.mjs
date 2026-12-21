@@ -90,7 +90,7 @@ test("the package bin runs outside the checkout via a path containing spaces", (
 	}
 	assert.equal(run(["--version"], { entry }).stdout.trim(), pkg.version);
 	const { stdout } = run(["--help"], { entry });
-	for (const command of ["scan", "pin", "validate", "init"])
+	for (const command of ["scan", "pin", "update", "validate", "init"])
 		assert.ok(stdout.includes(command));
 });
 
@@ -719,4 +719,126 @@ test("patch mode requires workflow paths below the project root", (t) => {
 	assert.equal(result.stdout, "");
 	assert.match(result.stderr, /current directory/);
 	assert.equal(outside.read(workflow), source);
+});
+
+test("update freezes one verified annotated tag across target paths and offline application", (t) => {
+	const { cwd, write, read, run } = project(t);
+	const release = "b".repeat(40);
+	const tag = "c".repeat(40);
+	const root = "d".repeat(40);
+	const target = "e".repeat(40);
+	const github = "f".repeat(40);
+	const jobs = "1".repeat(40);
+	const api = `
+		const entries = {
+			"${root}": { setup: "${target}", ".github": "${github}" },
+			"${github}": { workflows: "${jobs}" },
+			"${target}": { "action.yml": null },
+			"${jobs}": { "test.yml": null },
+		};
+		globalThis.fetch = async (url) => {
+			const base = "https://api.github.com/repos/demo/tools/git/";
+			const path = decodeURIComponent(url).slice(base.length);
+			if (path === "ref/tags/v2.0.0") return Response.json({
+				ref:"refs/tags/v2.0.0", object:{ type:"tag", sha:"${tag}" }
+			});
+			if (path === "tags/${tag}") return Response.json({ object:{ type:"commit", sha:"${release}" } });
+			if (path === "commits/${release}") return Response.json({sha:"${release}", tree:{sha:"${root}"}});
+			const id = path.slice("trees/".length);
+			if (path.startsWith("trees/") && entries[id]) {
+				const tree = Object.entries(entries[id]).map(([path,sha]) => sha
+					? {path,sha,type:"tree",mode:"040000"}
+					: {path,sha:"${sha}",type:"blob",mode:"100644"});
+				return Response.json({sha:id,truncated:false,tree});
+			}
+			return Response.json({}, {status:404});
+		};
+	`;
+	write("github.mjs", api);
+	const original =
+		`${source.replace("@v1", `@${sha}`)}      - uses: demo/tools/setup@${sha} # v1.0.0
+      - uses: other/tools@${sha}
+      - uses: demo/tools/setup@${jobs}
+  reuse:
+    uses: demo/tools/.github/workflows/test.yml@${sha}`.replaceAll(
+			"\n",
+			"\r\n",
+		);
+	write(workflow, original);
+	const args = [
+		"update",
+		"demo/tools",
+		"--from",
+		sha,
+		"--to",
+		"v2.0.0",
+		"--no-git-resolver",
+		"--annotate-version",
+	];
+	const offline = { offlineAPI: true };
+	const { stdout: patch, stderr } = run(args, offline);
+	assert.match(patch, /^diff --git /);
+	assert.ok(
+		stderr.includes(
+			`https://github.com/demo/tools/compare/${sha}...${release}`,
+		),
+	);
+	assert.match(
+		stderr,
+		/build\.yml:9 .*demo\/tools\/\.github\/workflows\/test.yml/,
+	);
+	assert.match(stderr, /Would update 3 references in 1 file\./);
+	assert.doesNotMatch(patch, /https:\/\/github.com|Would update/);
+	assert.equal(read(workflow), original);
+	applyPatch(cwd, patch, true);
+
+	const moved = "2".repeat(40);
+	write("github.mjs", api.replaceAll(release, moved));
+	assert.ok(run(args, offline).stdout.includes(moved));
+	applyPatch(cwd, patch);
+	const expected = original
+		.replaceAll(`demo/tools/setup@${sha}`, `demo/tools/setup@${release}`)
+		.replace(`test.yml@${sha}`, `test.yml@${release} # v2.0.0`);
+	assert.equal(read(workflow), expected);
+	const stale = run(args, { status: 2, ...offline });
+	assert.equal(stale.stdout, "");
+	assert.match(stale.stderr, /No matching pins/);
+});
+
+test("update requires explicit selectors and withholds the patch on missing targets or tags", (t) => {
+	const { run, write, read } = project(t);
+	const old = "b".repeat(40);
+	const original = source.replace("@v1", `@${old}`);
+	write(workflow, original);
+	const args = ["update", "demo/tools", "--from", old, "--no-git-resolver"];
+	const offline = { offlineAPI: true };
+	const noChange = run([...args, "--to", old], offline);
+	assert.equal(noChange.stdout, "");
+	assert.match(noChange.stderr, /No changes/);
+	assert.match(run(args, { status: 1 }).stderr, /--to/);
+	assert.match(
+		run([...args, "--to", "main"], { status: 1 }).stderr,
+		/exact SemVer/,
+	);
+	write(
+		"github.mjs",
+		`
+		globalThis.fetch = async (url) => {
+			if(decodeURIComponent(url).endsWith("/ref/heads/v1.0.0")) return Response.json({
+				ref:"refs/heads/v1.0.0",object:{type:"commit",sha:"${sha}"}
+			});
+			if (url.endsWith("/commits/${sha}")) return Response.json({sha:"${sha}",tree:{sha:"${old}"}});
+			return Response.json({message:"hidden"}, {status:404});
+		};
+	`,
+	);
+	for (const to of ["v1.0.0", sha]) {
+		const failed = run([...args, "--to", to], { ...offline, status: 2 });
+		assert.equal(failed.stdout, "");
+		assert.match(failed.stderr, /\[not_found_or_inaccessible\]/);
+		assert.doesNotMatch(failed.stderr, /hidden/);
+		if (to === sha) assert.match(failed.stderr, /setup\/action.yml/);
+		else assert.doesNotMatch(failed.stderr, /setup\/action.yml/);
+	}
+	assert.equal(read(workflow), original);
 });

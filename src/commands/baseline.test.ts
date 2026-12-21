@@ -8,6 +8,7 @@ import {
 } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { WorkflowScanner } from "../core/scanner.js";
 import type { CLIOptions, ScanReport } from "../types/index.js";
 import { ScanCommand } from "./scan.js";
 
@@ -70,6 +71,39 @@ describe("scan --baseline", () => {
 		process.exitCode = previousCode;
 		vi.restoreAllMocks();
 		await rm(dir, { recursive: true, force: true });
+	});
+
+	it("matches trusted scanner rows in memory with the same duplicate rules as a JSON baseline", async () => {
+		const scanner = new WorkflowScanner(workflowsPath);
+		const trusted = await scanner.scanWorkflows();
+		await writeFile(file, steps(action, action));
+		const rows = await scanner.scanWorkflows();
+		const expected = await scan();
+		await rm(baseline);
+		const result = await new ScanCommand({ strictMode: true }).execute({
+			results: rows,
+			baseline: trusted,
+		});
+		expect(result.exitCode).toBe(4);
+		expect(result.data).toEqual(expected.result.data);
+		expect(rows[0]?.actions.map((row) => row.baselineStatus)).toEqual([
+			"existing",
+			"new",
+		]);
+		expect(trusted[0]?.actions[0]?.baselineStatus).toBeUndefined();
+	});
+
+	it("refuses an empty or malformed trusted scan even in advisory mode", async () => {
+		const scanner = new WorkflowScanner(workflowsPath);
+		const results = await scanner.scanWorkflows();
+		const command = new ScanCommand({ strictMode: false });
+		await writeFile(file, "jobs: [");
+		for (const trusted of [[], await scanner.scanWorkflows()]) {
+			const result = await command.execute({ results, baseline: trusted });
+			expect(result.exitCode).toBe(1);
+			expect(result.error).toContain("Invalid baseline");
+			expect(result.data.baseline).toBeUndefined();
+		}
 	});
 
 	it("ignores moved lines, quote changes, separator style and owner/repository case", async () => {

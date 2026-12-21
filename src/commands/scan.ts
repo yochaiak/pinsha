@@ -3,7 +3,7 @@ import { ConsoleReporter } from "../reporters/console-reporter.js";
 import { formatGitHubAnnotations } from "../reporters/github-annotations.js";
 import { JsonReporter } from "../reporters/json-reporter.js";
 import { MarkdownReporter } from "../reporters/markdown-reporter.js";
-import type { CLIOptions, ScanReport } from "../types/index.js";
+import type { CLIOptions, ScanReport, ScanResult } from "../types/index.js";
 import type { ScanCommandResult } from "../utils/command-result.js";
 import { exitManager } from "../utils/exit-manager.js";
 import { checkReportPath, writeAtomic } from "../utils/file-utils.js";
@@ -45,7 +45,10 @@ export class ScanCommand {
 			: scanWorkflows(this.options);
 	}
 
-	async execute(): Promise<ScanCommandResult> {
+	async execute(comparison?: {
+		results: ScanResult[];
+		baseline: ScanResult[];
+	}): Promise<ScanCommandResult> {
 		const result: ScanCommandResult = {
 			success: false,
 			warnings: [],
@@ -60,7 +63,7 @@ export class ScanCommand {
 
 		try {
 			this.logger.debugOptions("Scanning workflows", this.options);
-			const results = await this.scanInputs();
+			const results = comparison?.results ?? (await this.scanInputs());
 			const totals = {
 				totalFiles: results.length,
 				totalActions: 0,
@@ -83,13 +86,10 @@ export class ScanCommand {
 			};
 			result.data = { ...totals, pinCoverage: report.summary.pinCoverage };
 			result.warnings = report.summary.recommendations;
-			if (this.options.baseline !== undefined) {
+			const baseline = comparison?.baseline ?? this.options.baseline;
+			if (baseline !== undefined) {
 				const { compareBaseline } = await import("../core/baseline.js");
-				await compareBaseline(
-					this.options.baseline,
-					report,
-					this.options.outputFile,
-				);
+				await compareBaseline(baseline, report, this.options.outputFile);
 				if (report.baseline) result.data.baseline = report.baseline;
 			}
 
@@ -122,7 +122,7 @@ export class ScanCommand {
 			}
 			if (
 				!results.length &&
-				(this.options.strictMode || this.options.baseline !== undefined)
+				(this.options.strictMode || baseline !== undefined)
 			)
 				throw new Error("No workflow files found.");
 			result.exitCode = exitManager.setExitCode({
