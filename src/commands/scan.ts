@@ -66,6 +66,15 @@ export class ScanCommand {
 			};
 			result.data = { ...totals, pinCoverage: report.summary.pinCoverage };
 			result.warnings = report.summary.recommendations;
+			if (this.options.baseline !== undefined) {
+				const { compareBaseline } = await import("../core/baseline.js");
+				await compareBaseline(
+					this.options.baseline,
+					report,
+					this.options.outputFile,
+				);
+				if (report.baseline) result.data.baseline = report.baseline;
+			}
 
 			// Keep the report available to CI even on a parse error or strict failure.
 			const reporter = await this.createReporter();
@@ -87,12 +96,15 @@ export class ScanCommand {
 				}
 			}
 			checkParseErrors(results);
-			if (!results.length && this.options.strictMode)
+			if (
+				!results.length &&
+				(this.options.strictMode || this.options.baseline !== undefined)
+			)
 				throw new Error("No workflow files found.");
 			result.exitCode = exitManager.setExitCode({
 				command: "scan",
 				strictMode: this.options.strictMode ?? false,
-				unpinnedCount: report.totalUnpinned,
+				unpinnedCount: report.baseline?.new ?? report.totalUnpinned,
 			});
 			result.success = result.exitCode === 0;
 		} catch (error) {

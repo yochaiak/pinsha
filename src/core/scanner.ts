@@ -22,13 +22,23 @@ export interface ScannerOptions {
 }
 
 export function toGitHubAction(action: ActionRef): GitHubAction {
-	let kind: GitHubAction["kind"] = action.kind;
-	if (kind === "local") {
-		kind =
-			action.binding.path.length === 3 && action.binding.path[0] === "jobs"
+	return reportAction(
+		action,
+		action.binding.path.length === 3 && action.binding.path[0] === "jobs",
+	);
+}
+
+/** Canonical JSON action fields, also used to cross-check trusted reports. */
+export function reportAction(
+	action: Omit<ActionRef, "binding">,
+	jobLevel: boolean,
+): GitHubAction {
+	const kind =
+		action.kind !== "local"
+			? action.kind
+			: jobLevel
 				? "local-reusable-workflow"
 				: "local-action";
-	}
 	return {
 		uses: action.uses,
 		raw: action.uses,

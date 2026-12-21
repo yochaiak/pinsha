@@ -24,7 +24,7 @@ const styles: Record<Scalar.Type, ScalarStyle> = {
 	BLOCK_LITERAL: "blockLiteral",
 };
 
-function parseUses(
+export function parseUses(
 	uses: string,
 	kind: "step" | "reusable-workflow",
 ): Omit<ActionRef, "binding"> | null {

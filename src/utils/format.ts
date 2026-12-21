@@ -1,3 +1,6 @@
+import type { BaselineCounts, GitHubAction } from "../types/index.js";
+import { actionStatus } from "./report-metrics.js";
+
 /** Keep workflow data on a single line in terminals and CI logs. */
 export function inlineText(value: string): string {
 	return value.replace(
@@ -16,6 +19,17 @@ export function markdownCode(value: string): string {
 	);
 	const fence = "`".repeat(length + 1);
 	return `${fence} ${text} ${fence}`;
+}
+
+export function formatBaseline(counts: BaselineCounts): string {
+	return `Baseline · ${counts.new} new · ${counts.existing} existing · ${counts.resolved} resolved`;
+}
+
+export function formatStatus(action: GitHubAction): string {
+	const status = actionStatus(action);
+	return action.baselineStatus
+		? `${status} · ${action.baselineStatus}`
+		: status;
 }
 
 export function formatCoverage(coverage: number | null): string {

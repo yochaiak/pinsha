@@ -1,4 +1,5 @@
 export interface GitHubAction {
+	baselineStatus?: "new" | "existing";
 	uses: string;
 	owner: string;
 	ref: string;
@@ -45,7 +46,14 @@ export interface ScanResult {
 	[parseErrorPositions]?: ReadonlyMap<string, SourcePosition>;
 }
 
+export interface BaselineCounts {
+	new: number;
+	existing: number;
+	resolved: number;
+}
+
 export interface ScanReport {
+	baseline?: BaselineCounts;
 	timestamp: string;
 	totalFiles: number;
 	totalActions: number;
@@ -99,5 +107,6 @@ export interface ConfigOptions {
 }
 
 export interface CLIOptions extends ConfigOptions {
+	baseline?: string;
 	config?: string;
 }

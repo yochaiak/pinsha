@@ -1,3 +1,5 @@
+import type { BaselineCounts } from "../types/index.js";
+
 export interface CommandResult<T = unknown> {
 	success: boolean;
 	data?: T;
@@ -8,6 +10,7 @@ export interface CommandResult<T = unknown> {
 
 export interface ScanCommandResult extends CommandResult {
 	data: {
+		baseline?: BaselineCounts;
 		totalFiles: number;
 		totalActions: number;
 		totalUnpinned: number;

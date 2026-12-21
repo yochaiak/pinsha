@@ -242,3 +242,54 @@ test("failed and partially successful pin operations have distinct exit codes", 
 		source.replace("@v1", `@${sha}`),
 	);
 });
+
+test("strict baseline checks use the trusted checkout even when a PR changes a stored report", (t) => {
+	const base = project(t);
+	const head = project(t);
+	base.run(["scan", "-o", "json", "-f", "base.json"]);
+	const trusted = join(base.cwd, "base.json");
+	const command = [
+		"scan",
+		"--strict-mode",
+		"-o",
+		"json",
+		"--baseline",
+		trusted,
+	];
+
+	head.write(workflow, `# Moved down a line\n${source}`);
+	const unchanged = JSON.parse(head.run(command).stdout).report;
+	assert.deepEqual(unchanged.baseline, { new: 0, existing: 1, resolved: 0 });
+	assert.equal(unchanged.results[0].actions[0].baselineStatus, "existing");
+	assert.equal(unchanged.totalUnpinned, 1);
+
+	head.write(workflow, `${source}      - uses: demo/tools/setup@v1\n`);
+	// A PR could try to bless its duplicate finding in a checked-in report.
+	head.run(["scan", "-o", "json", "-f", "base.json"]);
+	head.write(".pinsha.yml", "baseline: base.json\n");
+	const env = { PINSHA_BASELINE: "base.json" };
+	const compared = JSON.parse(
+		head.run(command, { status: 4, env }).stdout,
+	).report;
+	assert.deepEqual(compared.baseline, { new: 1, existing: 1, resolved: 0 });
+	assert.deepEqual(
+		compared.results[0].actions.map((row) => row.baselineStatus),
+		["existing", "new"],
+	);
+
+	const plain = JSON.parse(
+		head.run(["scan", "--strict-mode", "-o", "json"], { status: 4, env })
+			.stdout,
+	).report;
+	assert.equal(plain.totalUnpinned, 2);
+	assert.equal("baseline" in plain, false);
+	assert.equal("baselineStatus" in plain.results[0].actions[0], false);
+	assert.match(
+		head.run(["scan", "-c", ".pinsha.yml"], { status: 1 }).stderr,
+		/baseline/,
+	);
+	assert.match(
+		head.run(["scan", "--baseline="], { status: 1 }).stderr,
+		/baseline/,
+	);
+});

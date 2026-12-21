@@ -1,7 +1,11 @@
 import chalk from "chalk";
 import type { ScanReport } from "../types/index.js";
-import { formatCoverage, inlineText } from "../utils/format.js";
-import { actionStatus } from "../utils/report-metrics.js";
+import {
+	formatBaseline,
+	formatCoverage,
+	formatStatus,
+	inlineText,
+} from "../utils/format.js";
 import type { Reporter } from "./base-reporter.js";
 
 export class ConsoleReporter implements Reporter {
@@ -14,6 +18,7 @@ export class ConsoleReporter implements Reporter {
 			),
 			`Pin coverage ${formatCoverage(report.summary.pinCoverage)}  ·  ${report.totalPinned} pinned  ·  ${report.totalUnpinned} unpinned  ·  ${skipped} skipped`,
 		];
+		if (report.baseline) lines.push(formatBaseline(report.baseline));
 		for (const file of report.results) {
 			lines.push("", chalk.bold(inlineText(file.file)));
 			for (const error of file.parseErrors ?? [])
@@ -21,7 +26,7 @@ export class ConsoleReporter implements Reporter {
 			if (!file.actions.length && !file.parseErrors?.length)
 				lines.push("  No matching actions");
 			for (const action of file.actions) {
-				const status = actionStatus(action);
+				const status = formatStatus(action);
 				const color =
 					status === "Pinned"
 						? chalk.green
