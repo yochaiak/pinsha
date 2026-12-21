@@ -290,7 +290,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: yochaiak/pinsha@a32db97d1daf1ec6297d1191a4245ee3058f021b # action/v1.5.1
+      - uses: yochaiak/pinsha@9876a90aea4596d39b47a1fc25c68d42cd6a7ca5 # action/v1.6.0
 ```
 
 The default `workflows-path` is `.github/workflows`. Set it to another directory relative to the checkout to scan that directory. The `strict-mode` and `github-annotations` inputs default to `true`. Set `strict-mode: "false"` to report findings without failing the check. GitHub-hosted Linux, macOS and Windows runners are covered by the action's smoke tests.
@@ -393,10 +393,12 @@ jobs:
         with:
           path: candidate
           persist-credentials: false
-      - uses: yochaiak/pinsha@a32db97d1daf1ec6297d1191a4245ee3058f021b # action/v1.5.1
+      - uses: yochaiak/pinsha@9876a90aea4596d39b47a1fc25c68d42cd6a7ca5 # action/v1.6.0
         with:
           workspace-path: candidate
           baseline-workspace: trusted
+          repository: "true"
+          trace-local: "true"
 ```
 
 Keep the two checkout roots separate. The optional `workflows-path` is relative to each checkout. The action annotates new findings and reports baseline totals. Protect the workflow and baseline selection through your repository's reviewed CI policy.
