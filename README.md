@@ -20,7 +20,7 @@ A tag like `@v7` can point to different code tomorrow. **Pinsha** finds floating
 With **Node.js 22.12+**, install [`@yochaiak/pinsha`](https://www.npmjs.com/package/@yochaiak/pinsha) in your project. It provides the `pinsha` command.
 
 ```sh
-npm install -D "@yochaiak/pinsha@1.3.0"
+npm install -D "@yochaiak/pinsha@1.4.0"
 npx pinsha scan
 npx pinsha pin --dry-run
 ```
@@ -38,6 +38,7 @@ npx pinsha validate --strict-mode
 | `scan` | Shows the file, line, reference and pin coverage. Supports JSON and Markdown. | Offline |
 | `pin --dry-run` | Previews the commits that would replace tags and branches. Add `--patch` to save the reviewed edits for offline application. | Git or GitHub API |
 | `pin` | Rewrites resolvable refs in place, preserving comments, quotes and line endings. | Git or GitHub API |
+| `update` | Prepares a reviewed patch from an existing SHA to a specified tag or SHA. | Git and GitHub API |
 | `validate` | Checks whether GitHub can return each pinned commit. | GitHub API |
 | `init` | Creates a starter YAML or JSON configuration without overwriting an existing file. | Offline |
 
@@ -58,7 +59,7 @@ jobs:
       - uses: yochaiak/pinsha@e5bd2b019d7742e3967fb0ff340f205bf5370648 # action/v1.3.0
 ```
 
-The action uses strict mode and adds annotations by default. For gradual adoption, the CLI can compare a scan with a trusted baseline and report the new findings. [CI setup and baseline examples](https://yochaiak.github.io/pinsha/docs.html#continuous-integration)
+The action uses strict mode and adds annotations by default. During migration, the action and CLI can compare with a trusted baseline and fail only on new findings. [CI setup and baseline examples](https://yochaiak.github.io/pinsha/docs.html#continuous-integration)
 
 ## Choose what to check
 
