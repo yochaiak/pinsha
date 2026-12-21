@@ -1,4 +1,4 @@
-import type { BaselineCounts } from "../types/index.js";
+import type { BaselineCounts, LookupFailure } from "../types/index.js";
 
 export interface CommandResult<T = unknown> {
 	success: boolean;
@@ -25,13 +25,15 @@ export interface PinCommandResult extends CommandResult {
 		pinned: number;
 		skipped: number;
 		failed: number;
-		details: Array<{
-			file: string;
-			action: string;
-			status: "pinned" | "skipped" | "failed";
-			reason?: string;
-			sha?: string;
-		}>;
+		details: Array<
+			Partial<LookupFailure> & {
+				file: string;
+				action: string;
+				status: "pinned" | "skipped" | "failed";
+				reason?: string;
+				sha?: string;
+			}
+		>;
 	};
 }
 
@@ -41,11 +43,13 @@ export interface ValidateCommandResult extends CommandResult {
 		skipped: number;
 		unpinned: number;
 		invalid: number;
-		offenders: Array<{
-			file: string;
-			action: string;
-			line: number;
-			issue: "unpinned" | "invalid";
-		}>;
+		offenders: Array<
+			Partial<LookupFailure> & {
+				file: string;
+				action: string;
+				line: number;
+				issue: "unpinned" | "invalid";
+			}
+		>;
 	};
 }

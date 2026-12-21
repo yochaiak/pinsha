@@ -66,6 +66,25 @@ export interface ScanReport {
 	};
 }
 
+export interface ResolvedRef {
+	sha: string;
+	kind?: "tag" | "branch" | "other";
+}
+
+export interface LookupFailure {
+	code:
+		| "unresolved_ref"
+		| "not_found_or_inaccessible"
+		| "authentication_failed"
+		| "access_denied"
+		| "rate_limited"
+		| "network_error"
+		| "api_error";
+	retryAfterSeconds?: number;
+}
+
+export type LookupResult = ResolvedRef | LookupFailure;
+
 export interface PinResult {
 	file: string;
 	originalContent: string;
@@ -75,10 +94,12 @@ export interface PinResult {
 		action: GitHubAction;
 		reason: "local" | "docker" | "already-pinned" | "excluded" | "dynamic";
 	}>;
-	actionsFailed: Array<{
-		action: GitHubAction;
-		error: string;
-	}>;
+	actionsFailed: Array<
+		Partial<LookupFailure> & {
+			action: GitHubAction;
+			error: string;
+		}
+	>;
 	success: boolean;
 	error?: string;
 }

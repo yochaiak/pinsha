@@ -1,12 +1,15 @@
 import { retry } from "@octokit/plugin-retry";
 import { throttling } from "@octokit/plugin-throttling";
 import { Octokit } from "@octokit/rest";
+import type { LookupResult } from "../types/index.js";
 import { getResolutionKey, isRepository } from "../utils/action-key.js";
 import {
 	GitLsRemoteResolver,
 	type GitResolverOptions,
 	refCandidates,
+	refKind,
 } from "../utils/git-resolver.js";
+import { apiFailure } from "./lookup-failure.js";
 
 const noop = () => {};
 const GitHub = Octokit.plugin(throttling, retry);
@@ -14,15 +17,6 @@ const FULL_SHA = /^[a-f0-9]{40}$/i;
 
 interface ResolverOptions extends GitResolverOptions {
 	useGitResolverFirst?: boolean;
-}
-
-function statusOf(error: unknown): number | undefined {
-	return error &&
-		typeof error === "object" &&
-		"status" in error &&
-		typeof error.status === "number"
-		? error.status
-		: undefined;
 }
 
 function requestOptions() {
@@ -33,26 +27,20 @@ function requestOptions() {
 export class Resolver {
 	private readonly api: Octokit;
 	private readonly git?: GitLsRemoteResolver;
-	private readonly resolutions = new Map<string, string | null>();
+	private readonly resolutions = new Map<string, LookupResult>();
 
 	constructor(private readonly options: ResolverOptions = {}) {
 		if (options.useGitResolverFirst !== false) {
 			this.git = new GitLsRemoteResolver(options);
 		}
-		const rateLimited = (retryAfter: number) => {
-			options.logger?.warn(
-				`GitHub API rate limit reached. Retry in ${retryAfter}s.`,
-			);
-			return false;
-		};
 		this.api = new GitHub({
 			auth: options.githubToken,
-			// Missing tags (e.g. when checking a branch) are expected. Avoid
-			// logging request data or printing a raw error for a successful pin.
+			// Report only the final lookup outcome, with a source location and
+			// no raw request data. A missing tag may still resolve as a branch.
 			log: { debug: noop, info: noop, warn: noop, error: noop },
 			throttle: {
-				onRateLimit: rateLimited,
-				onSecondaryRateLimit: rateLimited,
+				onRateLimit: () => false,
+				onSecondaryRateLimit: () => false,
 			},
 			retry: {
 				doNotRetry: [400, 401, 403, 404, 410, 422, 429, 451],
@@ -66,8 +54,8 @@ export class Resolver {
 		owner: string,
 		repo: string,
 		refs: string[],
-	): Promise<Map<string, { sha: string }>> {
-		const resolved = new Map<string, { sha: string }>();
+	): Promise<Map<string, LookupResult>> {
+		const resolved = new Map<string, LookupResult>();
 		if (!isRepository(owner, repo)) return resolved;
 
 		const pending = new Map<string, string>();
@@ -76,7 +64,7 @@ export class Resolver {
 			const key = getResolutionKey(owner, repo, ref);
 			const cached = this.resolutions.get(key);
 			if (cached === undefined) pending.set(ref, key);
-			else if (cached) resolved.set(ref, { sha: cached });
+			else resolved.set(ref, cached);
 		}
 		if (!pending.size) return resolved;
 
@@ -86,14 +74,10 @@ export class Resolver {
 		// Keep fallbacks sequential within each worker so their combined concurrency
 		// never exceeds the configured repository limit.
 		for (const [ref, key] of pending) {
-			const sha =
+			const result =
 				gitResults?.get(ref) ?? (await this.resolveViaApi(owner, repo, ref));
-			if (sha && FULL_SHA.test(sha)) {
-				this.resolutions.set(key, sha);
-				resolved.set(ref, { sha });
-			} else {
-				this.resolutions.set(key, null);
-			}
+			this.resolutions.set(key, result);
+			resolved.set(ref, result);
 		}
 		return resolved;
 	}
@@ -102,7 +86,7 @@ export class Resolver {
 		owner: string,
 		repo: string,
 		ref: string,
-	): Promise<string | null> {
+	): Promise<LookupResult> {
 		try {
 			if (ref === "HEAD") {
 				const { data } = await this.api.repos.getCommit({
@@ -111,7 +95,9 @@ export class Resolver {
 					ref,
 					request: requestOptions(),
 				});
-				return data.sha;
+				return FULL_SHA.test(data?.sha)
+					? { sha: data.sha, kind: "other" }
+					: { code: "unresolved_ref" };
 			}
 			for (const name of refCandidates(ref, this.options.includePRRefs)) {
 				let reference: { type: string; sha: string };
@@ -122,33 +108,34 @@ export class Resolver {
 						ref: name.slice("refs/".length),
 						request: requestOptions(),
 					});
-					if (data.ref !== name) return null;
+					if (data?.ref !== name) return { code: "unresolved_ref" };
 					reference = data.object;
 				} catch (error) {
 					// A missing tag permits a branch lookup. A failed request does not.
-					if (statusOf(error) === 404) continue;
-					throw error;
+					const failure = apiFailure(error);
+					if (failure.code === "not_found_or_inaccessible") continue;
+					return failure;
 				}
 
 				// Peel nested annotated tags by object ID, never by the mutable ref.
-				for (let depth = 0; depth < 10 && reference.type === "tag"; depth++) {
-					if (!FULL_SHA.test(reference.sha)) return null;
+				for (let depth = 0; depth < 10 && reference?.type === "tag"; depth++) {
+					if (!FULL_SHA.test(reference.sha)) return { code: "unresolved_ref" };
 					const { data } = await this.api.git.getTag({
 						owner,
 						repo,
 						tag_sha: reference.sha,
 						request: requestOptions(),
 					});
-					reference = data.object;
+					reference = data?.object;
 				}
-				return reference.type === "commit" ? reference.sha : null;
+				return reference?.type === "commit" && FULL_SHA.test(reference.sha)
+					? { sha: reference.sha, kind: refKind(name) }
+					: { code: "unresolved_ref" };
 			}
+			return { code: "not_found_or_inaccessible" };
 		} catch (error) {
-			this.options.logger?.debug(
-				`GitHub API lookup failed for ${owner}/${repo}@${ref} (${statusOf(error) ?? "network error"}).`,
-			);
+			return apiFailure(error);
 		}
-		return null;
 	}
 
 	/** ls-remote lists named refs, so historical commits need an exact API lookup. */
@@ -156,8 +143,9 @@ export class Resolver {
 		owner: string,
 		repo: string,
 		sha: string,
-	): Promise<boolean> {
-		if (!isRepository(owner, repo) || !FULL_SHA.test(sha)) return false;
+	): Promise<LookupResult> {
+		if (!isRepository(owner, repo) || !FULL_SHA.test(sha))
+			return { code: "unresolved_ref" };
 		try {
 			const { data } = await this.api.git.getCommit({
 				owner,
@@ -165,12 +153,12 @@ export class Resolver {
 				commit_sha: sha.toLowerCase(),
 				request: requestOptions(),
 			});
-			return data.sha.toLowerCase() === sha.toLowerCase();
+			return typeof data?.sha === "string" &&
+				data.sha.toLowerCase() === sha.toLowerCase()
+				? { sha: data.sha }
+				: { code: "unresolved_ref" };
 		} catch (error) {
-			this.options.logger?.debug(
-				`GitHub API validation failed for ${owner}/${repo}@${sha} (${statusOf(error) ?? "network error"}).`,
-			);
-			return false;
+			return apiFailure(error);
 		}
 	}
 

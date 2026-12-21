@@ -24,7 +24,9 @@ describe("GitHub ref lookup", () => {
 	it("uses Git once and falls back to the API only for missing refs", async () => {
 		const git = vi
 			.spyOn(GitLsRemoteResolver.prototype, "resolveBatch")
-			.mockResolvedValue(new Map([["v1", commit]]));
+			.mockResolvedValue(
+				new Map([["v1", { sha: commit, kind: "tag" as const }]]),
+			);
 		request.mockResolvedValueOnce(
 			Response.json({
 				ref: "refs/tags/V1",
@@ -38,8 +40,8 @@ describe("GitHub ref lookup", () => {
 			"V1",
 		]);
 		expect(Object.fromEntries(results)).toEqual({
-			V1: { sha: innerTag },
-			v1: { sha: commit },
+			V1: { sha: innerTag, kind: "tag" },
+			v1: { sha: commit, kind: "tag" },
 		});
 		expect(await resolver.resolveBatch("owner", "repo", ["v1", "V1"])).toEqual(
 			results,
@@ -70,8 +72,8 @@ describe("GitHub ref lookup", () => {
 			);
 		const resolver = new Resolver(apiOnly);
 		expect(
-			(await resolver.resolveBatch("owner", "repo", ["v1"])).get("v1")?.sha,
-		).toBe(commit);
+			(await resolver.resolveBatch("owner", "repo", ["v1"])).get("v1"),
+		).toEqual({ sha: commit, kind: "tag" });
 		expect(git).not.toHaveBeenCalled();
 		expect(
 			request.mock.calls.map(([url]) => decodeURIComponent(String(url))),
@@ -98,8 +100,8 @@ describe("GitHub ref lookup", () => {
 			"HEAD",
 		]);
 		expect(Object.fromEntries(results)).toEqual({
-			"release/QA": { sha: commit },
-			HEAD: { sha: innerTag },
+			"release/QA": { sha: commit, kind: "branch" },
+			HEAD: { sha: innerTag, kind: "other" },
 		});
 		expect(request).toHaveBeenCalledTimes(3);
 	});
@@ -132,11 +134,14 @@ describe("GitHub ref lookup", () => {
 			);
 		const refs = ["v1", "v2", "v3", "v4"];
 		const resolver = new Resolver(apiOnly);
-		expect(await resolver.resolveBatch("owner", "repo", refs)).toEqual(
-			new Map(),
+		const failures = new Map(
+			refs.map((ref) => [ref, { code: "unresolved_ref" }]),
 		);
 		expect(await resolver.resolveBatch("owner", "repo", refs)).toEqual(
-			new Map(),
+			failures,
+		);
+		expect(await resolver.resolveBatch("owner", "repo", refs)).toEqual(
+			failures,
 		);
 		expect(request).toHaveBeenCalledTimes(4);
 	});
@@ -150,10 +155,10 @@ describe("GitHub ref lookup", () => {
 		);
 		const resolver = new Resolver(apiOnly);
 		expect(await resolver.resolveBatch("owner", "repo", ["main"])).toEqual(
-			new Map(),
+			new Map([["main", { code: "rate_limited", retryAfterSeconds: 45 }]]),
 		);
 		expect(request).toHaveBeenCalledTimes(1);
-		expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("45s"));
+		expect(logger.warn).not.toHaveBeenCalled();
 	});
 
 	it("skips invalid inputs before making any network request", async () => {
@@ -169,7 +174,9 @@ describe("GitHub ref lookup", () => {
 				"",
 			]),
 		).toEqual(new Map());
-		expect(await resolver.validateSha("owner", "repo", "123abcd")).toBe(false);
+		expect(await resolver.validateSha("owner", "repo", "123abcd")).toEqual({
+			code: "unresolved_ref",
+		});
 		expect(request).not.toHaveBeenCalled();
 	});
 
@@ -181,9 +188,13 @@ describe("GitHub ref lookup", () => {
 		const resolver = new Resolver({ ...apiOnly, githubToken: "example-token" });
 		expect(
 			await resolver.validateSha("owner", "repo", commit.toUpperCase()),
-		).toBe(true);
-		expect(await resolver.validateSha("owner", "repo", commit)).toBe(false);
-		expect(await resolver.validateSha("owner", "repo", commit)).toBe(false);
+		).toEqual({ sha: commit });
+		expect(await resolver.validateSha("owner", "repo", commit)).toEqual({
+			code: "unresolved_ref",
+		});
+		expect(await resolver.validateSha("owner", "repo", commit)).toEqual({
+			code: "not_found_or_inaccessible",
+		});
 		expect(request).toHaveBeenCalledWith(
 			`https://api.github.com/repos/owner/repo/git/commits/${commit}`,
 			expect.objectContaining({

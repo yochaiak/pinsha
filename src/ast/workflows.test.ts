@@ -14,7 +14,10 @@ const build = (content: string) =>
 const workflow = (value: string) =>
 	`jobs:\n  ci:\n    steps:\n      - uses: ${value}\n`;
 
-function plan(content: string, resolutions = new Map([["acme/tool@v1", sha]])) {
+function plan(
+	content: string,
+	resolutions = new Map([["acme/tool@v1", { sha }]]),
+) {
 	const { actions, errors } = build(content);
 	expect(errors).toEqual([]);
 	return new PinPlanVisitor({
@@ -185,10 +188,10 @@ describe("source edits", () => {
 		const content =
 			'jobs: {ci: {steps: [{uses: "Acme/Tool/sub@v1"}, {uses: acme/tool@V1}, {uses: acme/tool@refs/heads/v1}, {uses: acme/tool@refs/tags/v1}]}}';
 		const resolutions = new Map([
-			["acme/tool@v1", sha],
-			["acme/tool@V1", other],
-			["acme/tool@refs/heads/v1", other],
-			["acme/tool@refs/tags/v1", sha],
+			["acme/tool@v1", { sha }],
+			["acme/tool@V1", { sha: other }],
+			["acme/tool@refs/heads/v1", { sha: other }],
+			["acme/tool@refs/tags/v1", { sha }],
 		]);
 		expect(getResolutionKey("Acme", "Tool/sub", "V1")).toBe("acme/tool@V1");
 		const { editPlanner } = plan(content, resolutions);
@@ -259,7 +262,10 @@ runs:
 		"rejects invalid resolver output %s",
 		(invalid) => {
 			const content = workflow("acme/tool@v1");
-			const edits = plan(content, new Map([["acme/tool@v1", invalid]]));
+			const edits = plan(
+				content,
+				new Map([["acme/tool@v1", { sha: invalid }]]),
+			);
 			expect(edits.failed).toHaveLength(1);
 			expect(edits.editPlanner.apply(content)).toBe(content);
 		},

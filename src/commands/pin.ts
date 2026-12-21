@@ -86,16 +86,18 @@ export class PinCommand {
 						this.logger.warn(message);
 					}
 				}
-				for (const { action, error } of edits.actionsFailed) {
+				for (const { action, error, ...failure } of edits.actionsFailed) {
 					const reason = sanitizeError(error);
 					data.details.push({
 						file,
 						action: action.uses,
 						status: "failed",
 						reason,
+						...failure,
 					});
+					const label = failure.code ? `[${failure.code}] ` : "";
 					this.logger.error(
-						`${file}:${action.line}  ${action.uses}  ${reason}`,
+						`${file}:${action.line}  ${action.uses}  ${label}${reason}`,
 					);
 				}
 			}

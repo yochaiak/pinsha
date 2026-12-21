@@ -1,4 +1,5 @@
-import type { PinResult } from "../types/index.js";
+import { describeFailure } from "../resolvers/lookup-failure.js";
+import type { LookupFailure, PinResult } from "../types/index.js";
 import { getResolutionKey } from "../utils/action-key.js";
 import { classifyRef } from "../utils/ref-classifier.js";
 import { EditPlanner } from "./edit-planner.js";
@@ -70,7 +71,7 @@ export interface PinPlan {
 		aliasesSkipped: number;
 	};
 	skipped: Array<{ action: ActionRef; reason: SkipReason }>;
-	failed: Array<{ action: ActionRef; error: string }>;
+	failed: Array<Partial<LookupFailure> & { action: ActionRef; error: string }>;
 	pinned: Array<ActionRef & { sha: string }>;
 }
 
@@ -94,8 +95,12 @@ export class PinPlanVisitor extends IRVisitor<PinPlan> {
 		this.plan.statistics.skipped++;
 	}
 
-	private fail(action: ActionRef, error: string): void {
-		this.plan.failed.push({ action, error });
+	private fail(
+		action: ActionRef,
+		error: string,
+		failure?: LookupFailure,
+	): void {
+		this.plan.failed.push({ action, error, ...failure });
 		this.plan.statistics.failed++;
 	}
 
@@ -137,19 +142,29 @@ export class PinPlanVisitor extends IRVisitor<PinPlan> {
 
 		const ref = action.version || action.ref;
 		if (!ref) {
-			this.fail(action, "Missing action reference");
+			this.fail(action, "Missing action reference", { code: "unresolved_ref" });
 			return;
 		}
 		if (classifyRef(ref).type === "short-sha") {
-			this.fail(action, "Short SHA. Specify the full 40-character commit SHA.");
+			this.fail(
+				action,
+				"Short SHA. Specify the full 40-character commit SHA.",
+				{ code: "unresolved_ref" },
+			);
 			return;
 		}
 		const key = getResolutionKey(action.owner, action.repo, ref);
-		const sha = this.context.resolutions?.get(key);
-		if (!sha || !/^[a-f0-9]{40}$/i.test(sha)) {
-			this.fail(action, `No full commit SHA found for ${key}`);
+		const resolution = this.context.resolutions?.get(key);
+		if (resolution && "code" in resolution) {
+			this.fail(action, describeFailure(resolution), resolution);
 			return;
 		}
+		if (!resolution || !/^[a-f0-9]{40}$/i.test(resolution.sha)) {
+			const failure = { code: "unresolved_ref" } as const;
+			this.fail(action, describeFailure(failure), failure);
+			return;
+		}
+		const { sha } = resolution;
 
 		// Replace just the literal ref. Never guess where a YAML escape, folded
 		// line or repeated string might occur elsewhere in the document.

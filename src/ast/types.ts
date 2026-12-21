@@ -3,6 +3,8 @@
  * Core types for the AST-based scanner and pinner
  */
 
+import type { LookupResult } from "../types/index.js";
+
 // YAML Addressing
 export type YamlPath = Array<string | number>;
 
@@ -71,4 +73,4 @@ export interface TextEdit {
 	text: string;
 }
 // Resolution map
-export type ResolutionMap = Map<string, string>; // "owner/repo@ref" -> SHA
+export type ResolutionMap = Map<string, LookupResult>; // "owner/repo@ref" -> commit or failure

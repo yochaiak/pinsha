@@ -27,9 +27,9 @@ describe("pinning a workflow", () => {
 			.spyOn(GitLsRemoteResolver.prototype, "resolveBatch")
 			.mockResolvedValue(
 				new Map([
-					["Next", first],
-					["next", second],
-					["refs/heads/Next", third],
+					["Next", { sha: first }],
+					["next", { sha: second }],
+					["refs/heads/Next", { sha: third }],
 				]),
 			);
 		const pinner = new ActionPinner();
@@ -83,7 +83,7 @@ describe("pinning a workflow", () => {
 				peak = Math.max(peak, ++running);
 				await Promise.resolve();
 				running--;
-				return new Map([["main", commits.get(owner) ?? ""]]);
+				return new Map([["main", { sha: commits.get(owner) ?? "" }]]);
 			},
 		);
 		const result = await new ActionPinner(undefined, {
@@ -131,7 +131,7 @@ describe("pinning a workflow", () => {
 		vi.stubEnv("PINSHA_SKIP_SHA_VALIDATION", "true");
 		const lookup = vi
 			.spyOn(Resolver.prototype, "validateSha")
-			.mockResolvedValue(false);
+			.mockResolvedValue({ code: "access_denied" });
 		const action = {
 			uses: `owner/repo/sub@${first}`,
 			owner: "owner",
@@ -143,10 +143,12 @@ describe("pinning a workflow", () => {
 			column: 1,
 		};
 		const pinner = new ActionPinner();
-		expect(await pinner.validatePinnedAction(action)).toBe(false);
-		expect(await pinner.validatePinnedAction({ ...action, sha: first })).toBe(
-			false,
-		);
+		expect(await pinner.validatePinnedAction(action)).toEqual({
+			code: "unresolved_ref",
+		});
+		expect(
+			await pinner.validatePinnedAction({ ...action, sha: first }),
+		).toEqual({ code: "access_denied" });
 		expect(lookup).toHaveBeenCalledExactlyOnceWith("owner", "repo", first);
 	});
 });

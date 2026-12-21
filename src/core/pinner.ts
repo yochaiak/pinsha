@@ -3,7 +3,7 @@ import { IRBuilder } from "../ast/ir-builder.js";
 import type { ActionRef, ResolutionMap } from "../ast/types.js";
 import { applyEdits, PinPlanVisitor } from "../ast/visitor.js";
 import { Resolver } from "../resolvers/resolver-interface.js";
-import type { GitHubAction, PinResult } from "../types/index.js";
+import type { GitHubAction, LookupResult, PinResult } from "../types/index.js";
 import { filterActions } from "../utils/action-filter.js";
 import { getResolutionKey } from "../utils/action-key.js";
 import { mapLimit } from "../utils/concurrency.js";
@@ -93,9 +93,9 @@ export class ActionPinner {
 				action: toGitHubAction(action),
 				reason,
 			})),
-			actionsFailed: plan.failed.map(({ action, error }) => ({
+			actionsFailed: plan.failed.map(({ action, ...failure }) => ({
 				action: toGitHubAction(action),
-				error,
+				...failure,
 			})),
 			success: !plan.failed.length,
 		};
@@ -135,18 +135,16 @@ export class ActionPinner {
 				const results = await this.resolver.resolveBatch(owner, repo, [
 					...refs,
 				]);
-				for (const [ref, { sha }] of results) {
-					if (/^[a-f0-9]{40}$/i.test(sha)) {
-						resolutions.set(getResolutionKey(owner, repo, ref), sha);
-					}
+				for (const [ref, result] of results) {
+					resolutions.set(getResolutionKey(owner, repo, ref), result);
 				}
 			},
 		);
 		return resolutions;
 	}
 
-	async validatePinnedAction(action: GitHubAction): Promise<boolean> {
-		if (!action.sha) return false;
+	async validatePinnedAction(action: GitHubAction): Promise<LookupResult> {
+		if (!action.sha) return { code: "unresolved_ref" };
 		return this.resolver.validateSha(
 			action.owner,
 			getBaseRepo(action.repo),
