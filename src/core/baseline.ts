@@ -36,6 +36,11 @@ const actionSchema = z.custom<GitHubAction>((value) => {
 });
 
 const count = z.int().nonnegative();
+const caller = z.strictObject({
+	file: z.string().min(1),
+	line: z.int().positive(),
+	column: z.int().positive(),
+});
 const summary = z.strictObject({
 	pinCoverage: z.number().min(0).max(100).nullable(),
 	recommendations: z.array(z.string()),
@@ -62,6 +67,13 @@ const baselineSchema = z.strictObject({
 					pinnedCount: count,
 					unpinnedCount: count,
 					parseErrors: z.array(z.string()).max(0).optional(),
+					trace: z
+						.strictObject({
+							callers: z.array(caller),
+							path: z.array(caller),
+							errors: z.array(z.never()).max(0),
+						})
+						.optional(),
 				}),
 			)
 			.min(1),
@@ -211,7 +223,9 @@ export async function compareBaseline(
 	// Never report a missing or malformed workflow as resolved.
 	if (
 		!report.results.length ||
-		report.results.some((file) => file.parseErrors?.length)
+		report.results.some(
+			(file) => file.parseErrors?.length || file.trace?.errors.length,
+		)
 	)
 		return;
 

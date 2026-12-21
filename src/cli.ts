@@ -134,6 +134,10 @@ Examples:
 			"--baseline <path>",
 			"Compare with a trusted JSON report from a base revision",
 		)
+		.option(
+			"--trace-local",
+			"Follow local reusable workflows and composite actions inside this checkout",
+		)
 		.action(async (_, cmd) => {
 			const options = await optionsFor(cmd);
 			const { scanCommand } = await import("./commands/scan.js");

@@ -20,6 +20,7 @@ const configSchema = z
 		verbose: z.boolean(),
 		ignoreFiles: z.array(z.string()),
 		strictMode: z.boolean(),
+		traceLocal: z.boolean(),
 		maxConcurrency: z.number().int().min(1).max(32),
 		gitProtocol: z.enum(["https", "ssh"]),
 		sshKeyPath: z.string(),

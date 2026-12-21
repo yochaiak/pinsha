@@ -35,9 +35,21 @@ export interface PinnedAction extends GitHubAction {
 
 // Keep parser positions available to CLI reporters without adding fields to JSON.
 export const parseErrorPositions = Symbol("parseErrorPositions");
+export const documentKind = Symbol("documentKind");
+export type DocumentKind = "workflow" | "action";
 export interface SourcePosition {
 	line: number;
 	column: number;
+}
+
+export interface LocalCaller extends SourcePosition {
+	file: string;
+}
+
+export interface LocalTrace {
+	callers: LocalCaller[];
+	path: LocalCaller[];
+	errors: Array<SourcePosition & { message: string }>;
 }
 
 export interface ScanResult {
@@ -46,6 +58,8 @@ export interface ScanResult {
 	unpinnedCount: number;
 	pinnedCount: number;
 	parseErrors?: Array<string>;
+	trace?: LocalTrace;
+	[documentKind]?: DocumentKind;
 	[parseErrorPositions]?: ReadonlyMap<string, SourcePosition>;
 }
 
@@ -121,6 +135,7 @@ export interface ConfigOptions {
 	verbose?: boolean;
 	ignoreFiles?: Array<string>;
 	strictMode?: boolean;
+	traceLocal?: boolean;
 	maxConcurrency?: number;
 	// Git resolver options
 	gitProtocol?: "https" | "ssh";

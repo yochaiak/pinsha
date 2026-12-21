@@ -22,6 +22,14 @@ export function getMetrics(
 ): ScanReport["summary"] {
 	const { results, totalUnpinned, totalPinned } = report;
 	const total = totalPinned + totalUnpinned;
+	if (results.some((result) => result.trace?.errors.length)) {
+		return {
+			pinCoverage: null,
+			recommendations: [
+				"Local trace incomplete. Resolve the reported local references and scan again.",
+			],
+		};
+	}
 	if (results.some((result) => result.parseErrors?.length)) {
 		return {
 			pinCoverage: null,

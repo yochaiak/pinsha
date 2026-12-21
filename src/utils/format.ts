@@ -1,4 +1,8 @@
-import type { BaselineCounts, GitHubAction } from "../types/index.js";
+import type {
+	BaselineCounts,
+	GitHubAction,
+	LocalTrace,
+} from "../types/index.js";
 import { actionStatus } from "./report-metrics.js";
 
 /** Keep workflow data on a single line in terminals and CI logs. */
@@ -23,6 +27,30 @@ export function markdownCode(value: string): string {
 
 export function formatBaseline(counts: BaselineCounts): string {
 	return `Baseline · ${counts.new} new · ${counts.existing} existing · ${counts.resolved} resolved`;
+}
+
+/** Present one chain and every additional direct caller once per file. */
+export function formatCallers(
+	trace: LocalTrace | undefined,
+	render = inlineText,
+): string[] {
+	if (!trace) return [];
+	const primary = trace.path.at(-1);
+	const lines: string[] = [];
+	if (primary)
+		lines.push(
+			`Called from ${trace.path.map(({ file, line }) => render(`${file}:${line}`)).join(" → ")}`,
+		);
+	for (const { file, line, column } of trace.callers) {
+		if (
+			file === primary?.file &&
+			line === primary.line &&
+			column === primary.column
+		)
+			continue;
+		lines.push(`Called from ${render(`${file}:${line}`)}`);
+	}
+	return lines;
 }
 
 export function formatStatus(action: GitHubAction): string {

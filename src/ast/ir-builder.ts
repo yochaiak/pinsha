@@ -8,7 +8,7 @@ import {
 	type YAMLError,
 	type YAMLMap,
 } from "yaml";
-import type { SourcePosition } from "../types/index.js";
+import type { DocumentKind, SourcePosition } from "../types/index.js";
 import { parseActionString } from "../utils/action-key.js";
 import { offsetToPosition } from "../utils/position-mapper.js";
 import { classifyRef } from "../utils/ref-classifier.js";
@@ -97,8 +97,9 @@ export function parseUses(
 }
 
 export class IRBuilder {
-	build(cached: CachedDocument) {
+	build(cached: CachedDocument, traceLocal = false) {
 		const actions: ActionRef[] = [];
+		let kind: DocumentKind | undefined;
 		const errors: string[] = [];
 		const positions = new Map<string, SourcePosition>();
 		// Avoid copying source lines (which can contain secrets) to CI output.
@@ -120,14 +121,21 @@ export class IRBuilder {
 				return;
 			}
 			try {
-				this.processDocument(doc, docIndex, cached, actions);
+				const source = this.processDocument(
+					doc,
+					docIndex,
+					cached,
+					actions,
+					traceLocal,
+				);
+				if (cached.docs.length === 1) kind = source;
 			} catch (error) {
 				errors.push(
 					`Document ${docIndex + 1}: ${error instanceof Error ? error.message : String(error)}`,
 				);
 			}
 		});
-		return { actions, errors, positions };
+		return { actions, errors, positions, kind };
 	}
 
 	private processDocument(
@@ -135,7 +143,8 @@ export class IRBuilder {
 		docIndex: number,
 		cached: CachedDocument,
 		actions: ActionRef[],
-	) {
+		traceLocal: boolean,
+	): DocumentKind | undefined {
 		if (!isMap(doc.contents)) return;
 		const aliases = cached.content.includes("*")
 			? indexAliases(doc)
@@ -219,11 +228,11 @@ export class IRBuilder {
 
 		function readSteps(map: YAMLMap, path: YamlPath, inherited: boolean) {
 			const rawSteps = field(map, "steps");
-			if (rawSteps === undefined) return;
+			if (rawSteps === undefined) return false;
 			const steps = resolve(rawSteps);
 			if (!isSeq(steps))
 				throw new Error(`Expected a sequence at ${path.join(".")}.steps`);
-			if (seen.has(steps)) return;
+			if (seen.has(steps)) return true;
 			seen.add(steps);
 			steps.items.forEach((rawStep, index) => {
 				const step = resolve(rawStep);
@@ -240,6 +249,7 @@ export class IRBuilder {
 					inherited || isAlias(rawSteps) || isAlias(rawStep),
 				);
 			});
+			return true;
 		}
 
 		const rawJobs = field(doc.contents, "jobs");
@@ -261,13 +271,27 @@ export class IRBuilder {
 		// Composite action manifests use runs.steps instead of jobs.<id>.steps.
 		const rawRuns = field(doc.contents, "runs");
 		const runs = resolve(rawRuns);
+		let action = false;
 		if (isMap(runs)) {
 			const using = resolve(field(runs, "using"));
-			if (
-				isScalar(using) &&
-				String(using.value).toLowerCase() === "composite"
-			) {
-				readSteps(runs, ["runs"], isAlias(rawRuns));
+			const mode = isScalar(using) ? String(using.value).toLowerCase() : "";
+			if (mode === "composite") {
+				action = readSteps(runs, ["runs"], isAlias(rawRuns));
+			} else if (traceLocal && field(runs, "steps") === undefined) {
+				// JavaScript and Docker manifests terminate a static uses chain.
+				// Never read or execute their entry points.
+				const entry =
+					mode === "docker"
+						? "image"
+						: /^node(?:12|16|20|24)$/.test(mode)
+							? "main"
+							: undefined;
+				const value = entry && resolve(field(runs, entry));
+				action =
+					isScalar(value) &&
+					typeof value.value === "string" &&
+					!!value.value.trim() &&
+					!value.value.includes("${{");
 			}
 		}
 
@@ -280,5 +304,8 @@ export class IRBuilder {
 				if (source) source.binding.sharedOutsideUses = true;
 			}
 		}
+		if (rawJobs !== undefined && rawRuns === undefined) return "workflow";
+		if (action && rawJobs === undefined) return "action";
+		return undefined;
 	}
 }

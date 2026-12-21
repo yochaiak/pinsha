@@ -148,6 +148,51 @@ test("annotations are opt-in and remain separate from reports and exit codes", (
 	assert.ok(JSON.parse(broken.stdout).report.results[0].parseErrors.length);
 });
 
+test("strict tracing finds floating refs outside discovery roots, then reports an incomplete trace", (t) => {
+	const { run, write, read } = project(t);
+	const called = ".github/workflows/shared.yml";
+	const manifest = "local/setup/action.yaml";
+	const root = `jobs:\n  build:\n    uses: $/${called}\n`;
+	write(workflow, root);
+	write(
+		called,
+		"on: workflow_call\njobs:\n  test:\n    steps:\n      - uses: ./local/setup\n",
+	);
+	write(
+		manifest,
+		"runs:\n  using: composite\n  steps:\n    - uses: demo/tools@v1\n",
+	);
+	const direct = ["scan", "--strict-mode", "-o", "json"];
+	assert.equal(JSON.parse(run(direct).stdout).report.totalUnpinned, 0);
+	const args = [...direct, "--trace-local"];
+	const traced = run(args, { status: 4 });
+	const report = JSON.parse(traced.stdout).report;
+	assert.equal(report.totalUnpinned, 1);
+	const nested = report.results.find((row) => row.file === manifest);
+	assert.equal(nested.actions[0].line, 4);
+	assert.deepEqual(
+		nested.trace.path.map(({ file, line }) => [file, line]),
+		[
+			[workflow, 3],
+			[called, 5],
+		],
+	);
+	const scoped = run([...args, "--repository", "--manifest", manifest], {
+		status: 4,
+	});
+	assert.equal(JSON.parse(scoped.stdout).report.totalUnpinned, 1);
+	write(manifest, read(manifest).replace("v1", sha));
+	assert.equal(JSON.parse(run(args).stdout).report.totalPinned, 1);
+	write(manifest, read(manifest).replace(`demo/tools@${sha}`, "$/missing"));
+	const incomplete = run([...args, "--github-annotations"], { status: 1 });
+	assert.match(
+		incomplete.stderr,
+		/::error file=local\/setup\/action.yaml,line=4.*incomplete/,
+	);
+	assert.equal(JSON.parse(incomplete.stdout).report.summary.pinCoverage, null);
+	assert.equal(read(workflow), root);
+});
+
 test("explicit flags override environment variables, which override config files", (t) => {
 	const { run, write } = project(t);
 	write("custom workflows/ci.yaml", source.replace("@v1", `@${sha}`));

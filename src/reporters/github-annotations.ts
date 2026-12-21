@@ -67,8 +67,18 @@ export function formatGitHubAnnotations(
 		for (const error of result.parseErrors ?? []) {
 			add(result.file, "error", error, result[parseErrorPositions]?.get(error));
 		}
+		for (const error of result.trace?.errors ?? [])
+			add(
+				result.file,
+				"error",
+				`Local trace incomplete. ${error.message}`,
+				error,
+			);
 	}
-	for (const { file, actions } of results) {
+	for (const { file, actions, trace } of results) {
+		const via = trace?.path.length
+			? ` Called from ${trace.path.map((p) => `${p.file}:${p.line}`).join(" → ")}.`
+			: "";
 		for (const action of actions) {
 			if ("baselineStatus" in action && action.baselineStatus === "existing")
 				continue;
@@ -78,7 +88,7 @@ export function formatGitHubAnnotations(
 				status === "Unpinned (dynamic)"
 					? `Review this dynamic reference manually: ${action.uses}`
 					: `Pin ${action.uses} to a full 40-character commit SHA.`;
-			add(file, strictMode ? "error" : "warning", message, action);
+			add(file, strictMode ? "error" : "warning", message + via, action);
 		}
 	}
 	if (total > MAX_ANNOTATIONS) {
