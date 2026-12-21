@@ -114,11 +114,11 @@ npx pinsha pin --changed-from origin/main --patch \
   --report-json pinsha-review.json > pinsha.patch
 ```
 
-Pinsha compares the current file contents with the chosen commit. The selection includes committed differences, staged and unstaged changes, and untracked files that Git does not ignore. A rename selects the destination. Deleted files are left out. Eligible paths are YAML files under `.github/workflows` and files named `action.yml` or `action.yaml` inside the checkout. `ignoreFiles` still applies.
+Pinsha compares the current file contents with the chosen commit. The selection includes committed differences, staged and unstaged changes, and untracked files outside Git's ignore rules. A rename selects the destination. Pinsha skips deleted files. Eligible paths are YAML files under `.github/workflows` and files named `action.yml` or `action.yaml` inside the checkout. `ignoreFiles` still applies.
 
-`update` and `validate` accept the same selector. `scan` and `validate` can add `--trace-local` to follow local dependencies from the selected files. If no eligible files changed, all four commands complete successfully with an empty selection. A missing base or unsafe selected file fails the command. Pinsha uses local Git data and does not fetch the base.
+`update` and `validate` accept the same selector. `scan` and `validate` can add `--trace-local` to follow local dependencies from the selected files. If no eligible files changed, all four commands complete successfully with an empty selection. Use a full working tree with locally available Git history and resolve merge conflicts before running the comparison. A missing base or unsafe selected file fails the command.
 
-Use `--changed-from` on its own to choose the file scope. To check what would run across the whole repository, keep a separate CI check using `scan --repository --trace-local --strict-mode`. Use the full matching scope when comparing scan results with `--baseline`.
+Choose one scope selector per run. To check what would run across the whole repository, keep a separate CI check using `scan --repository --trace-local --strict-mode`. Use the full matching scope when comparing scan results with `--baseline`.
 
 ### Trace local action calls
 
