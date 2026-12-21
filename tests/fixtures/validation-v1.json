@@ -1,0 +1,116 @@
+{
+	"schemaVersion": "1.0.0",
+	"command": "validate",
+	"generator": {
+		"name": "pinsha",
+		"version": "1.6.0"
+	},
+	"report": {
+		"complete": true,
+		"checkTargets": true,
+		"totals": {
+			"files": 1,
+			"references": 9,
+			"verified": 1,
+			"unverified": 4,
+			"unpinned": 2,
+			"skipped": 2
+		},
+		"results": [
+			{
+				"file": ".github/workflows/build.yml",
+				"line": 4,
+				"column": 15,
+				"uses": "demo/tools@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				"kind": "step",
+				"pinStatus": "pinned",
+				"outcome": "verified",
+				"sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				"target": "action.yml"
+			},
+			{
+				"file": ".github/workflows/build.yml",
+				"line": 5,
+				"column": 15,
+				"uses": "demo/tools/Missing@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				"kind": "step",
+				"pinStatus": "pinned",
+				"outcome": "unverified",
+				"sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				"target": "Missing/action.yml or Missing/action.yaml",
+				"code": "unresolved_ref"
+			},
+			{
+				"file": ".github/workflows/build.yml",
+				"line": 6,
+				"column": 15,
+				"uses": "demo/private@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				"kind": "step",
+				"pinStatus": "pinned",
+				"outcome": "unverified",
+				"sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				"code": "not_found_or_inaccessible"
+			},
+			{
+				"file": ".github/workflows/build.yml",
+				"line": 7,
+				"column": 15,
+				"uses": "demo/denied@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				"kind": "step",
+				"pinStatus": "pinned",
+				"outcome": "unverified",
+				"sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				"code": "authentication_failed"
+			},
+			{
+				"file": ".github/workflows/build.yml",
+				"line": 8,
+				"column": 15,
+				"uses": "demo/limited@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				"kind": "step",
+				"pinStatus": "pinned",
+				"outcome": "unverified",
+				"sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				"code": "rate_limited",
+				"retryAfterSeconds": 42
+			},
+			{
+				"file": ".github/workflows/build.yml",
+				"line": 9,
+				"column": 15,
+				"uses": "demo/tools@v1",
+				"kind": "step",
+				"pinStatus": "unpinned",
+				"outcome": "unpinned"
+			},
+			{
+				"file": ".github/workflows/build.yml",
+				"line": 10,
+				"column": 15,
+				"uses": "${{ matrix.action }}",
+				"kind": "dynamic",
+				"pinStatus": "unpinned",
+				"outcome": "unpinned"
+			},
+			{
+				"file": ".github/workflows/build.yml",
+				"line": 11,
+				"column": 15,
+				"uses": "./local",
+				"kind": "local-action",
+				"pinStatus": "skipped",
+				"outcome": "skipped"
+			},
+			{
+				"file": ".github/workflows/build.yml",
+				"line": 12,
+				"column": 15,
+				"uses": "docker://alpine:latest",
+				"kind": "docker",
+				"pinStatus": "skipped",
+				"outcome": "skipped"
+			}
+		],
+		"errors": []
+	}
+}

@@ -29,9 +29,11 @@ jobs:
         run: |
           root=$(mktemp -d pinsha-comparison.XXXXXXXX)
           for checkout in base candidate; do
-            dir="$root/$checkout/.github/workflows"
-            mkdir -p "$dir"
-            printf '%s\n' 'jobs:' '  build:' '    steps:' '      - uses: demo/setup@v1' > "$dir/build.yml"
+            dir="$root/$checkout"
+            mkdir -p "$dir/.github/workflows" "$dir/setup" "$dir/other"
+            printf '%s\n' 'jobs:' '  build:' '    steps:' '      - uses: ./setup' > "$dir/.github/workflows/build.yml"
+            printf '%s\n' 'runs:' '  using: composite' '  steps:' '    - uses: demo/setup@v1' > "$dir/setup/action.yml"
+            printf '%s\n' 'runs: {using: node24, main: index.js}' > "$dir/other/action.yaml"
           done
           echo "root=$root" >> "$GITHUB_OUTPUT"
       - name: Accept the known finding with a trusted baseline
@@ -40,6 +42,9 @@ jobs:
         with:
           workspace-path: ${{ steps.fixtures.outputs.root }}/candidate
           baseline-workspace: ${{ steps.fixtures.outputs.root }}/base
+          repository: "true"
+          trace-local: "true"
+          manifests: other/action.yaml
       - name: Verify the baseline action outputs
         shell: bash
         env:
@@ -51,7 +56,7 @@ jobs:
           RESOLVED: ${{ steps.baseline.outputs.resolved }}
         run: |
           test "$COMPLETE" = true
-          test "$FILES" = 1
+          test "$FILES" = 3
           test "$UNPINNED" = 1
           test "$NEW" = 0
           test "$EXISTING" = 1

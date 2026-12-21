@@ -14,9 +14,21 @@ inputs:
     required: false
     default: ""
   workflows-path:
-    description: Directory to scan, relative to each checkout.
+    description: Directory to scan in each checkout (default .github/workflows). Omit when repository is enabled.
     required: false
-    default: .github/workflows
+    default: ""
+  repository:
+    description: Include root action manifests and manifests under .github/actions alongside workflows.
+    required: false
+    default: "false"
+  trace-local:
+    description: Follow local actions and reusable workflows within the checkout. Incomplete traces fail the scan.
+    required: false
+    default: "false"
+  manifests:
+    description: Additional checkout-relative action.yml or action.yaml paths, one per line. Requires repository mode.
+    required: false
+    default: ""
   strict-mode:
     description: Fail on unpinned references (new findings only with a baseline) or an empty scan.
     required: false

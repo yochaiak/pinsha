@@ -236,11 +236,17 @@ export async function compareBaseline(
 			throw new Error(
 				"Invalid baseline. No workflow files found in the trusted checkout.",
 			);
-		const invalid = source.find((file) => file.parseErrors?.length);
-		if (invalid)
-			throw new Error(
-				`Invalid baseline. Cannot parse workflow in the trusted checkout: ${invalid.file}`,
-			);
+		for (const { file, parseErrors, trace } of source) {
+			if (parseErrors?.length)
+				throw new Error(
+					`Invalid baseline. Cannot parse workflow in the trusted checkout: ${file}`,
+				);
+			const failure = trace?.errors[0];
+			if (failure)
+				throw new Error(
+					`Invalid baseline. Local trace incomplete in the trusted checkout at ${file}:${failure.line}. ${failure.message}`,
+				);
+		}
 	}
 	const { remaining, totalUnpinned } =
 		typeof source === "string"

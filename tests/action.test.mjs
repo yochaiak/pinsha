@@ -452,3 +452,187 @@ test("runner writes cannot modify project files or replace an existing exit code
 	assert.equal(existsSync(missing), false);
 	assert.equal(existsSync(join(workspace, "relative.md")), false);
 });
+
+function composite(...uses) {
+	return `runs:\n  using: composite\n  steps:\n${uses.map((ref) => `    - uses: ${ref}\n`).join("")}`;
+}
+const trace = { "trace-local": "true" };
+const remote = "demo/tools@v1";
+const nested = "tools/shared/action.yaml";
+
+test("tracing is opt-in and reports each nested finding once with the caller path", (t) => {
+	const { workspace, write, run } = project(t);
+	const { env, outputs } = runnerFiles(workspace);
+	write(file, source.replace("demo/actions/setup@v1", "./tools/setup"));
+	write(
+		"tools/setup/action.yml",
+		composite("./tools/shared", "./tools/shared"),
+	);
+	write(nested, composite(remote));
+	assert.match(run(0).stdout, /1 workflow file/);
+	const { stdout, stderr } = run(4, trace, env);
+	assert.match(
+		stdout,
+		/Called from .github\/workflows\/build.yml:4 → tools\/setup\/action.yml:4/,
+	);
+	assert.match(
+		stderr,
+		/^::error file=tools\/shared\/action.yaml,line=4,.*Called from .github\/workflows\/build.yml:4/,
+	);
+	assert.equal(stderr.match(/::error/g).length, 1);
+	assert.match(outputs(), /files=3\npinned=0\nunpinned=1\nskipped=3/);
+});
+
+test("custom workflow roots can trace reusable workflows and stop at JavaScript and Docker leaf actions", (t) => {
+	const { workspace, write, run } = project(t);
+	const { env, outputs } = runnerFiles(workspace);
+	write(
+		"ci/entry.yml",
+		"jobs:\n  call:\n    uses: ./.github/workflows/build.yml\n",
+	);
+	write(
+		file,
+		"on: workflow_call\njobs:\n  run:\n    steps:\n      - uses: ./js\n      - uses: ./container\n",
+	);
+	write("js/action.yml", "runs: { using: node24, main: index.js }\n");
+	write("js/index.js", "throw new Error('Do not run me');");
+	write(
+		"container/action.yaml",
+		"runs: { using: docker, image: Dockerfile }\n",
+	);
+	const { stdout, stderr } = run(0, { ...trace, "workflows-path": "ci" }, env);
+	assert.match(stdout, /Called from ci\/entry.yml:3/);
+	assert.match(stdout, /js\/action.yml/);
+	assert.match(stdout, /container\/action.yaml/);
+	assert.equal(stderr, "");
+	assert.equal(
+		outputs(),
+		"complete=true\nfiles=4\npinned=0\nunpinned=0\nskipped=3\n",
+	);
+});
+
+test("repository mode checks exact manifest paths once and skips unrelated YAML", (t) => {
+	const { workspace, write, run } = project(t);
+	const { env, outputs } = runnerFiles(workspace);
+	write(file, pinned);
+	write("action.yml", composite(remote));
+	write(".github/actions/local/action.yaml", composite(remote));
+	write("custom setup/action.yml", composite(remote));
+	write(nested, composite(remote));
+	write("custom setup/other.yml", "invalid: [");
+	run(0);
+	const { stdout } = run(
+		4,
+		{
+			repository: "true",
+			manifests: `custom setup/action.yml\r\n${nested}\r\n\r\n./${nested}\r\naction.yml\r\n`,
+		},
+		env,
+	);
+	assert.match(stdout, /custom setup\/action.yml/);
+	assert.match(outputs(), /files=5\npinned=1\nunpinned=4/);
+});
+
+test("unsafe scopes and conflicting inputs fail with actionable diagnostics", (t) => {
+	const { workspace, write, run } = project(t);
+	write(file, pinned);
+	for (const [inputs, reason] of [
+		[{ repository: "yes" }, /repository must be true or false/],
+		[{ "trace-local": "1" }, /trace-local must be true or false/],
+		[
+			{ repository: "true", "workflows-path": ".github/workflows" },
+			/Omit workflows-path/,
+		],
+		[{ repository: "true", "workflows-path": "other" }, /Omit workflows-path/],
+		[{ ...trace, manifests: nested }, /manifests input requires repository/],
+		[
+			{ repository: "true", manifests: "missing/action.yml" },
+			/manifest not found/,
+		],
+		[
+			{ repository: "true", manifests: "config.yml" },
+			/action.yml or action.yaml/,
+		],
+		[
+			{ repository: "true", manifests: "tools/../action.yaml" },
+			/repository-relative/,
+		],
+		[
+			{ repository: "true", manifests: "/elsewhere/action.yml" },
+			/repository-relative/,
+		],
+	]) {
+		const { env, outputs } = runnerFiles(workspace);
+		assert.match(run(1, inputs, env).stderr, reason);
+		assert.equal(outputs(), "complete=false\n");
+	}
+	symlinkSync(
+		dirname(workspace),
+		join(workspace, "outside"),
+		process.platform === "win32" ? "junction" : "dir",
+	);
+	assert.match(
+		run(1, { repository: "true", manifests: "outside/action.yml" }).stderr,
+		/symbolic link/,
+	);
+});
+
+test("a cycle is an incomplete scan even in advisory mode", (t) => {
+	const { workspace, write, run } = project(t);
+	const { env, outputs, summary } = runnerFiles(workspace);
+	write(file, source.replace("demo/actions/setup@v1", "./tools/shared"));
+	write(nested, composite("./tools/shared"));
+	const { stderr } = run(1, { ...trace, "strict-mode": "false" }, env);
+	assert.match(
+		stderr,
+		/::error file=tools\/shared\/action.yaml,line=4,.*cycle/,
+	);
+	assert.equal(outputs(), "complete=false\n");
+	assert.match(summary(), /Scan incomplete/);
+});
+
+test("both checkouts trace nested refs in the selected manifests using the same relative scope", (t) => {
+	const { workspace, write, run } = project(t);
+	const inputs = {
+		...comparison,
+		...trace,
+		repository: "true",
+		manifests: "extra/action.yml",
+	};
+	for (const root of Object.values(comparison)) {
+		write(`${root}/${file}`, pinned);
+		write(`${root}/extra/action.yml`, composite("./tools/shared"));
+		write(`${root}/${nested}`, composite(remote));
+	}
+	const known = runnerFiles(workspace);
+	assert.equal(run(0, inputs, known.env).stderr, "");
+	assert.match(known.outputs(), /new=0\nexisting=1\nresolved=0/);
+
+	write(`checkouts/candidate/${nested}`, composite(remote, remote));
+	const added = runnerFiles(workspace);
+	const { stderr } = run(4, inputs, added.env);
+	assert.match(
+		stderr,
+		/::error file=tools\/shared\/action.yaml,line=5,.*Called from extra\/action.yml:4/,
+	);
+	assert.doesNotMatch(stderr, /checkouts\//);
+	assert.match(added.outputs(), /new=1\nexisting=1\nresolved=0/);
+	assert.match(added.summary(), /\| 1 \| 1 \| 0 \|/);
+
+	write(`checkouts/trusted/${nested}`, composite("./missing"));
+	const incomplete = runnerFiles(workspace);
+	const failed = run(1, { ...inputs, "strict-mode": "false" }, incomplete.env);
+	assert.equal(failed.stdout, "");
+	assert.match(
+		failed.stderr,
+		/Invalid baseline.*trace incomplete.*tools\/shared\/action.yaml:4/,
+	);
+	assert.equal(incomplete.outputs(), "complete=false\n");
+	assert.match(incomplete.summary(), /Scan incomplete/);
+
+	write("checkouts/candidate/another/action.yml", composite(remote));
+	assert.match(
+		run(1, { ...inputs, manifests: "another/action.yml" }).stderr,
+		/baseline-workspace.*manifest not found/,
+	);
+});

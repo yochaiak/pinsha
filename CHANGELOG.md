@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 1.6.0 · 2026-12-21
+
+- Find repository manifests and trace local calls through the standalone GitHub Action.
+- Export online validation results, including target checks and lookup diagnostics, as versioned JSON.
+
+[Release notes](https://github.com/yochaiak/pinsha/releases/tag/v1.6.0)
+
 ## 1.5.1 · 2026-12-21
 
 - Export offline SARIF 2.1.0 reports for GitHub code scanning and other SARIF consumers.

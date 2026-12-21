@@ -11,12 +11,26 @@ export function scanWorkflows(options: CLIOptions): Promise<ScanResult[]> {
 	).scanWorkflows();
 }
 
-export async function scanRepository(
+/** Share scope selection between the CLI and both sides of an Action comparison. */
+export async function scanInputs(
 	options: CLIOptions,
+	scope: "selected" | "checkout" = "selected",
 ): Promise<ScanResult[]> {
+	if (options.traceLocal) {
+		const { traceLocal } = await import("../core/trace.js");
+		return traceLocal(options);
+	}
+	// A single CLI directory can live outside the current working tree.
+	// Paired checkouts always require a tree rooted at their own checkout.
+	if (!options.repository && scope === "selected")
+		return scanWorkflows(options);
 	const { RepositoryDiscovery } = await import("../core/discovery.js");
 	const discovery = new RepositoryDiscovery(options.ignoreFiles);
-	const files = await discovery.files(options.manifests);
+	const files = options.repository
+		? await discovery.files(options.manifests)
+		: await discovery.workflowFiles(
+				options.workflowsPath ?? ".github/workflows",
+			);
 	return new WorkflowScanner(undefined, undefined, options).scanFiles(files);
 }
 

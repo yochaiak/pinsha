@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkflowScanner } from "../core/scanner.js";
 import type { CLIOptions, ScanReport } from "../types/index.js";
 import { ScanCommand } from "./scan.js";
+import { scanInputs } from "./workflows.js";
 
 const sha = "a".repeat(40);
 const action = "Acme/Tools/setup@Release";
@@ -91,6 +92,30 @@ describe("scan --baseline", () => {
 			"new",
 		]);
 		expect(trusted[0]?.actions[0]?.baselineStatus).toBeUndefined();
+	});
+
+	it("rejects an incomplete trusted trace before matching any findings", async () => {
+		const results = await scanInputs({ workflowsPath }, "checkout");
+		expect(results[0]?.file).toBe(file.replaceAll("\\", "/"));
+		const trusted = results.map((input) => ({
+			...input,
+			trace: {
+				callers: [],
+				path: [],
+				errors: [{ line: 4, column: 15, message: "Missing local action" }],
+			},
+		}));
+		const result = await new ScanCommand({ strictMode: false }).execute({
+			results,
+			baseline: trusted,
+		});
+		expect(result.exitCode).toBe(1);
+		expect(result.error).toContain("Invalid baseline. Local trace incomplete");
+		expect(result.data.baseline).toBeUndefined();
+		expect(results[0]?.actions[0]?.baselineStatus).toBeUndefined();
+		await expect(
+			scanInputs({ workflowsPath: resolve(workflowsPath) }, "checkout"),
+		).rejects.toThrow(/repository-relative/);
 	});
 
 	it("refuses an empty or malformed trusted scan even in advisory mode", async () => {
