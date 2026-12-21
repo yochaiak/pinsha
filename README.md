@@ -83,7 +83,7 @@ Pinsha checks remote steps, subpath actions, reusable workflows and composite ma
 
 ## Support Pinsha
 
-If Pinsha saves you time reviewing workflow changes, [sponsor Yochai Akoka on GitHub](https://github.com/sponsors/yochaiak). Sponsorship supports work on YAML compatibility, integration tests and release maintenance.
+If Pinsha saves you time reviewing workflow changes, [sponsor Yochai Akoka on GitHub](https://github.com/sponsors/yochaiak). The Sponsors page covers Yochai’s open-source work. Mention Pinsha to let him know which tool helped.
 
 A small failing workflow makes a great contribution. [Open an issue](https://github.com/yochaiak/pinsha/issues/new/choose), [contribute a fix](https://github.com/yochaiak/pinsha/blob/main/CONTRIBUTING.md), or [report a security problem privately](https://github.com/yochaiak/pinsha/security/advisories/new).
 

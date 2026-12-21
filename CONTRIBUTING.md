@@ -40,6 +40,19 @@ python3 -m http.server 8080 --bind 127.0.0.1 --directory site
 
 Open [the local site](http://127.0.0.1:8080/) and test an unpinned workflow, a pinned one, and a YAML error. The generated worker and HTML guide are ignored by Git. Keep pasted data in the browser.
 
+## Scanner benchmark
+
+The release benchmark measures directory traversal, UTF-8 reads, YAML parsing and classification. It verifies counts after every pass and reports the median of five measured passes after one warm-up.
+
+| Synthetic input | Initial checkout | 1.0.0 |
+| --- | ---: | ---: |
+| 200 files with 20 references each | 53.6 ms | 39.2 ms |
+| 1 file with 1,500 references | 197.1 ms | 11.5 ms |
+
+Measured locally on macOS arm64 with Node.js 22.19.0, using the same dependency versions. For the baseline at [4a6c57a](https://github.com/yochaiak/pinsha/commit/4a6c57aba3dfdbf929ad038fba577122a491d7ff), the compiled scanner’s directory import was corrected so Node could load it. Fixture generation, process startup and network operations are outside the timed region. Results will vary by machine and workflow structure.
+
+The scanner builds one position index per file and limits concurrent reads. The editor joins source slices once per file. Pinning batches lookups by repository and caches resolved references for one command.
+
 ## Before a pull request
 
 - Run `npm run format`, `npm run check` and `git diff --check`.
