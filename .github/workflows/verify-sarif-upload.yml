@@ -1,0 +1,38 @@
+name: Verify SARIF upload
+on:
+  pull_request:
+    branches: [release/v1.5.0]
+permissions:
+  contents: read
+  security-events: write
+  actions: read
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - name: Produce and check the SARIF report
+        run: |
+          node dist/bin.js scan -w fixtures/code-scanning -o sarif -f "$RUNNER_TEMP/pinsha.sarif"
+          jq -e '.runs[0].results | length == 1 and .[0].ruleId == "pinsha/unpinned-ref"' "$RUNNER_TEMP/pinsha.sarif"
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        id: sarif
+        with:
+          sarif_file: ${{ runner.temp }}/pinsha.sarif
+          category: pinsha-release-verification
+          wait-for-processing: true
+      - name: Verify processing receipt
+        env:
+          SARIF_ID: ${{ steps.sarif.outputs.sarif-id }}
+        run: |
+          test -n "$SARIF_ID"
+          printf 'SARIF analysis receipt %s\n' "$SARIF_ID"
