@@ -27,7 +27,7 @@ The successful tag run triggers [Pages](https://github.com/yochaiak/pinsha/actio
 
 Select the existing version tag when dispatching **Release**. Enable the npm input when the archive is ready for publication. The workflow verifies the checksum, package name and version and publishes through [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/).
 
-The trusted publisher on npm is bound to `yochaiak/pinsha`, `release.yml` and the GitHub `npm` environment, which accepts version tags. It permits direct npm publication. GitHub supplies the identity and npm generates provenance for the public release.
+Configure the npm trusted publisher for `yochaiak/pinsha`, `release.yml` and the GitHub `npm` environment, which accepts version tags. Enable direct npm publication. Once the connection is active, GitHub supplies the identity and npm generates provenance for the public release.
 
 ```sh
 gh workflow run release.yml --ref "v$version" -f npm=true
