@@ -56,7 +56,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: yochaiak/pinsha@0ba2c648151adf8a6fc2d0450ccc1683059f4943 # action/v1.4.0
+      - uses: yochaiak/pinsha@496875ba4daf9f50d7313eeb4c29b5d1f5a77c67 # action/v1.5.0
 ```
 
 The action uses strict mode, adds annotations and writes a job summary by default. During migration, the action and CLI can compare with a trusted baseline and fail only on new findings. [CI setup, baseline and SARIF examples](https://yochaiak.github.io/pinsha/docs.html#continuous-integration)
