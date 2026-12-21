@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { parseUses } from "../ast/ir-builder.js";
 import { SCAN_SCHEMA_VERSION } from "../reporters/json-reporter.js";
-import type { GitHubAction, ScanReport } from "../types/index.js";
+import type { GitHubAction, ScanReport, ScanResult } from "../types/index.js";
 import { readWorkflow } from "../utils/file-utils.js";
 import { getRepoKey } from "../utils/repo-utils.js";
 import { actionStatus, getMetrics } from "../utils/report-metrics.js";
@@ -118,20 +118,19 @@ function findingKey(file: string, action: GitHubAction): string {
 	);
 }
 
-function indexBaseline(raw: unknown) {
-	const parsed = baselineSchema.safeParse(raw);
-	if (!parsed.success) {
-		throw new Error(
-			`Invalid baseline. Provide a complete Pinsha scan -o json report (schema ${SCAN_SCHEMA_VERSION}) without --baseline, with at least one workflow and no parse errors.`,
-		);
-	}
-	const { metadata, report } = parsed.data;
+type BaselineFile = Pick<
+	ScanResult,
+	"file" | "actions" | "pinnedCount" | "unpinnedCount"
+>;
+
+/** The CLI validates a JSON report first. The Action passes scanner rows directly. */
+function indexFindings(results: BaselineFile[]) {
 	const files = new Set<string>();
 	const remaining = new Map<string, number>();
 	let totalActions = 0;
 	let totalPinned = 0;
 	let totalUnpinned = 0;
-	for (const result of report.results) {
+	for (const result of results) {
 		const file = repositoryPath(result.file);
 		if (files.has(file))
 			throw new Error("Invalid baseline. Duplicate workflow path.");
@@ -162,13 +161,27 @@ function indexBaseline(raw: unknown) {
 		totalPinned += pinned;
 		totalUnpinned += unpinned;
 	}
+	return { remaining, totalUnpinned, totalPinned, totalActions };
+}
+
+function indexBaseline(raw: unknown) {
+	const parsed = baselineSchema.safeParse(raw);
+	if (!parsed.success) {
+		throw new Error(
+			`Invalid baseline. Provide a complete Pinsha scan -o json report (schema ${SCAN_SCHEMA_VERSION}) without --baseline, with at least one workflow and no parse errors.`,
+		);
+	}
+	const { metadata, report } = parsed.data;
+	const { remaining, totalUnpinned, totalPinned, totalActions } = indexFindings(
+		report.results,
+	);
 	const coverage = getMetrics({
 		totalPinned,
 		totalUnpinned,
 		results: [],
 	}).pinCoverage;
 	if (
-		report.totalFiles !== files.size ||
+		report.totalFiles !== report.results.length ||
 		report.totalActions !== totalActions ||
 		report.totalPinned !== totalPinned ||
 		report.totalUnpinned !== totalUnpinned ||
@@ -214,11 +227,25 @@ async function readBaseline(filename: string, outputFile?: string) {
 
 /** Decorate current findings without removing existing ones from totals or reports. */
 export async function compareBaseline(
-	filename: string,
+	source: string | ScanResult[],
 	report: ScanReport,
 	outputFile?: string,
 ): Promise<void> {
-	const { remaining, totalUnpinned } = await readBaseline(filename, outputFile);
+	if (Array.isArray(source)) {
+		if (!source.length)
+			throw new Error(
+				"Invalid baseline. No workflow files found in the trusted checkout.",
+			);
+		const invalid = source.find((file) => file.parseErrors?.length);
+		if (invalid)
+			throw new Error(
+				`Invalid baseline. Cannot parse workflow in the trusted checkout: ${invalid.file}`,
+			);
+	}
+	const { remaining, totalUnpinned } =
+		typeof source === "string"
+			? await readBaseline(source, outputFile)
+			: indexFindings(source);
 	// The command emits its usual diagnostics and returns an input error.
 	// Never report a missing or malformed workflow as resolved.
 	if (

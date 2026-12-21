@@ -145,3 +145,181 @@ test("reject workspace symlinks", {
 	symlinkSync(dirname(workspace), join(workspace, "alias"), "dir");
 	assert.match(run(1, { "workflows-path": "alias" }).stderr, /symbolic link/);
 });
+
+const comparison = {
+	"workspace-path": "checkouts/candidate",
+	"baseline-workspace": "checkouts/trusted",
+};
+
+test("comparison accepts a moved line, blocks a new duplicate and reports a resolution", (t) => {
+	const { workspace, write, run } = project(t);
+	const candidate = `checkouts/candidate/${file}`;
+	const trusted = `checkouts/trusted/${file}`;
+	write(trusted, source);
+	write(candidate, `# moved\n${source}`);
+	const known = run(0, comparison);
+	assert.match(known.stdout, /0 new · 1 existing · 0 resolved/);
+	assert.equal(known.stderr, "");
+
+	// None of the candidate's files can expand the trusted allowance.
+	const duplicate = `${source}      - uses: demo/actions/setup@v1\n`;
+	write(candidate, duplicate);
+	write(`checkouts/candidate/checkouts/trusted/${file}`, duplicate);
+	write(
+		"checkouts/candidate/.pinsha.yml",
+		"baseline: forged.json\nstrictMode: false\n",
+	);
+	write("checkouts/candidate/forged.json", "{}");
+	write(
+		"checkouts/candidate/package.json",
+		'{"scripts":{"preinstall":"exit 1"}}',
+	);
+	const before = readdirSync(workspace, { recursive: true });
+	const finding = run(4, comparison);
+	assert.match(finding.stdout, /1 new · 1 existing · 0 resolved/);
+	assert.match(
+		finding.stderr,
+		/^::error file=\.github\/workflows\/build\.yml,line=5,col=15::.*demo\/actions\/setup@v1/,
+	);
+	assert.equal(finding.stderr.match(/::error/g).length, 1);
+	assert.doesNotMatch(finding.stdout + finding.stderr, /checkouts\//);
+	assert.deepEqual(readdirSync(workspace, { recursive: true }), before);
+	assert.equal(readFileSync(join(workspace, trusted), "utf8"), source);
+	assert.equal(readFileSync(join(workspace, candidate), "utf8"), duplicate);
+	assert.match(
+		run(0, { ...comparison, "strict-mode": "false" }).stderr,
+		/^::warning file=/,
+	);
+	assert.equal(
+		run(4, { ...comparison, "github-annotations": "false" }).stderr,
+		"",
+	);
+
+	write(candidate, pinned);
+	assert.match(run(0, comparison).stdout, /0 new · 0 existing · 1 resolved/);
+});
+
+test("custom workflow directories are relative to each selected checkout", (t) => {
+	const { write, run } = project(t);
+	const inputs = {
+		"workspace-path": "candidate",
+		"baseline-workspace": "trusted\\base",
+		"workflows-path": "ci workflows/nested",
+	};
+	write("trusted/base/ci workflows/nested/ci.yml", pinned);
+	write("candidate/ci workflows/nested/ci.yml", source);
+	const { stdout, stderr } = run(4, inputs);
+	assert.match(stdout, /1 new · 0 existing · 0 resolved/);
+	assert.match(stderr, /^::error file=ci workflows\/nested\/ci.yml,line=4,/);
+	assert.match(
+		run(4, { ...inputs, "baseline-workspace": "" }).stderr,
+		/^::error file=ci workflows\/nested\/ci.yml,line=4,/,
+	);
+});
+
+test("the workflow tree may start at either checkout root", (t) => {
+	const { write, run } = project(t);
+	write("candidate/build.yml", source);
+	write("candidate-base/build.yml", source);
+	const { stdout, stderr } = run(0, {
+		"workspace-path": "candidate",
+		"baseline-workspace": "candidate-base",
+		"workflows-path": ".",
+	});
+	assert.match(stdout, /0 new · 1 existing · 0 resolved/);
+	assert.equal(stderr, "");
+});
+
+test("missing, empty or malformed trusted inputs fail even without strict mode", (t) => {
+	const { write, run } = project(t);
+	const advisory = { ...comparison, "strict-mode": "false" };
+	write(`checkouts/candidate/${file}`, source);
+	assert.match(
+		run(1, advisory).stderr,
+		/baseline-workspace directory not found/,
+	);
+	write("checkouts/trusted/README.md", "missing workflows");
+	assert.match(
+		run(1, advisory).stderr,
+		/baseline-workspace.*Workflow directory not found/,
+	);
+	write("checkouts/trusted/.github/workflows/README.md", "empty scan");
+	assert.match(run(1, advisory).stderr, /Invalid baseline.*No workflow files/);
+	write(`checkouts/trusted/${file}`, source);
+	write("checkouts/trusted/.github/workflows/broken.yml", "jobs: [");
+	const invalid = run(1, advisory);
+	assert.match(invalid.stderr, /Invalid baseline.*broken.yml/);
+	assert.equal(invalid.stdout, "");
+	assert.doesNotMatch(invalid.stderr, /::error file=/);
+});
+
+test("an incomplete candidate scan never marks trusted findings resolved", (t) => {
+	const { write, run } = project(t);
+	write(`checkouts/trusted/${file}`, source);
+	write("checkouts/candidate/.github/workflows/README.md", "no workflows");
+	const empty = run(1, { ...comparison, "strict-mode": "false" });
+	assert.match(empty.stderr, /No workflow files/);
+	assert.doesNotMatch(empty.stdout, /resolved/);
+	write(`checkouts/candidate/${file}`, "jobs: [");
+	const malformed = run(1, comparison);
+	assert.match(malformed.stderr, /::error file=\.github\/workflows\/build.yml/);
+	assert.doesNotMatch(malformed.stdout, /resolved/);
+});
+
+test("checkout roots cannot escape or overlap each other", (t) => {
+	const { write, run } = project(t);
+	write(`checkouts/candidate/${file}`, pinned);
+	write(`checkouts/trusted/${file}`, pinned);
+	for (const [candidate, trusted] of [
+		[".", "checkouts/trusted"],
+		["checkouts/candidate", "."],
+		["checkouts", "checkouts/trusted"],
+		["checkouts/candidate", "checkouts"],
+		["checkouts/candidate", "checkouts/./candidate/"],
+	]) {
+		assert.match(
+			run(1, { "workspace-path": candidate, "baseline-workspace": trusted })
+				.stderr,
+			/non-overlapping/,
+		);
+	}
+	for (const [name, path] of [
+		["workspace-path", "../outside"],
+		["baseline-workspace", "checkouts/../../outside"],
+		["workspace-path", "/absolute"],
+		["baseline-workspace", "C:\\absolute"],
+		["baseline-workspace", " "],
+	]) {
+		assert.match(
+			run(1, { ...comparison, [name]: path }).stderr,
+			/must be a directory relative/,
+		);
+	}
+});
+
+test("reject links and junctions in a checkout root, its parents or the workflow tree", (t) => {
+	const { workspace, write, run } = project(t);
+	const type = process.platform === "win32" ? "junction" : "dir";
+	write(`checkouts/candidate/${file}`, pinned);
+	write(`checkouts/trusted/${file}`, source);
+	symlinkSync(join(workspace, "checkouts"), join(workspace, "alias"), type);
+	assert.match(
+		run(1, { ...comparison, "workspace-path": "alias/candidate" }).stderr,
+		/symbolic link/,
+	);
+	symlinkSync(
+		join(workspace, "checkouts/candidate"),
+		join(workspace, "forged"),
+		type,
+	);
+	assert.match(
+		run(1, { ...comparison, "baseline-workspace": "forged" }).stderr,
+		/symbolic link/,
+	);
+	symlinkSync(
+		dirname(workspace),
+		join(workspace, "checkouts/trusted/.github/workflows/outside"),
+		type,
+	);
+	assert.match(run(1, comparison).stderr, /baseline-workspace.*symbolic link/);
+});

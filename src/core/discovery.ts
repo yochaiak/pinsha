@@ -127,11 +127,17 @@ export class RepositoryDiscovery {
 		await visit(root);
 	}
 
-	/** Select one workflow tree, with the same checkout boundary as manifests. */
-	async workflowFiles(input: string): Promise<string[]> {
+	/** Check each path component before using a nested checkout as a root. */
+	async directory(input: string, label: string): Promise<string> {
 		const dir = repositoryPath(input);
 		if (!(await this.exists(dir, true)))
-			throw new Error(`Workflow directory not found: ${dir}`);
+			throw new Error(`${label} directory not found: ${dir}`);
+		return dir;
+	}
+
+	/** Select one workflow tree, with the same checkout boundary as manifests. */
+	async workflowFiles(input: string): Promise<string[]> {
+		const dir = await this.directory(input, "Workflow");
 		const files = new Set<string>();
 		await this.walk(dir, files, false);
 		return [...files].sort();
