@@ -22,9 +22,11 @@
 		"format": "biome format --write src tests scripts site vitest.config.ts",
 		"format:check": "biome format src tests scripts site vitest.config.ts",
 		"typecheck": "tsc --noEmit",
-		"check": "npm run lint && npm run format:check && npm run typecheck && npm run test:coverage && npm run build && npm run test:cli && node dist/bin.js scan --strict-mode && npm run build:site",
+		"check": "npm run lint && npm run format:check && npm run typecheck && npm run test:coverage && npm run build && npm run test:cli && npm run test:action && node dist/bin.js scan --strict-mode && npm run build:site",
 		"prepack": "npm run build",
 		"test:package": "bash scripts/test-package.sh",
+		"build:action": "node scripts/build-action.mjs",
+		"test:action": "node scripts/build-action.mjs --check && node --test tests/action.test.mjs",
 		"build:site": "node scripts/build-site.mjs"
 	},
 	"keywords": [

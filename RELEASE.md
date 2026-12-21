@@ -6,7 +6,7 @@ Release automation lives in [release.yml](.github/workflows/release.yml). A vers
 
 1. Update the version in `package.json` and `package-lock.json` with `npm version X.Y.Z --no-git-tag-version`. Keep the public npm package name `@yochaiak/pinsha` and the executable name `pinsha`.
 2. Write `docs/releases/vX.Y.Z.md` and update `CHANGELOG.md`. Update the versioned npm install commands, download URLs and examples in the README, guide and landing page.
-3. Run `npm ci`, `npm run check`, `npm run test:package`, `npm audit` and `npm run bench`. Review `npm pack --dry-run` and the resolved actions with `node dist/bin.js validate --strict-mode`.
+3. Run `npm ci` and `npm run build:action`. Commit the refreshed action bundle when it changes. Run `npm run check`, `npm run test:package`, `npm audit` and `npm run bench`. Review `npm pack --dry-run` and the resolved actions with `node dist/bin.js validate --strict-mode`.
 4. Merge the reviewed changes to `main`. Check the Node and operating system matrix and the Pages deployment before tagging.
 
 ## Publish to GitHub
