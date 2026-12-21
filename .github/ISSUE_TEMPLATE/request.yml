@@ -1,0 +1,18 @@
+name: Feature request
+description: Propose an improvement to the CLI, reports or website.
+title: "[Feature] "
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Include a small example or describe your current workaround.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What should change?
+      description: An example command, workflow edit or report is helpful.
+    validations:
+      required: true

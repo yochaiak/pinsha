@@ -1,0 +1,158 @@
+.reference {
+	display: grid;
+	grid-template-columns: 225px minmax(0, 760px);
+	gap: clamp(32px, 7vw, 110px);
+	padding-block: 68px 100px;
+	align-items: start;
+}
+aside {
+	position: sticky;
+	top: 40px;
+	max-height: calc(100vh - 80px);
+	overflow: auto;
+	display: grid;
+	gap: 3px;
+	border-left: 1px solid var(--rule);
+	padding-left: 22px;
+}
+aside .eyebrow {
+	margin: 5px 0 15px;
+}
+.reference aside a {
+	font-size: 15px;
+	padding: 5px 0;
+	color: #485149;
+}
+.reference aside .edit {
+	font-size: 14px;
+	color: #b73705;
+	border-top: 1px solid var(--rule);
+	margin-top: 12px;
+	padding-top: 19px;
+}
+article a:hover,
+.reference aside a:hover {
+	color: #b73604;
+	text-decoration: underline;
+	text-underline-offset: 4px;
+}
+article {
+	font-size: 17px;
+	line-height: 1.74;
+	overflow-wrap: anywhere;
+}
+article h1 {
+	font-size: clamp(41px, 5vw, 65px);
+	margin: 18px 0;
+}
+article h2 {
+	font-size: 35px;
+	padding-top: 35px;
+	margin: 44px 0 19px;
+	border-top: 1px solid var(--rule);
+}
+article h2:target {
+	color: #bc390a;
+}
+article p {
+	margin: 14px 0;
+	color: #424d44;
+}
+article h1 + p {
+	font-size: 20px;
+}
+article strong {
+	color: var(--ink);
+}
+article p code,
+article td code {
+	background: #e9ece2;
+	padding: 1px 4px;
+	border-radius: 4px;
+	color: #262f2a;
+	box-decoration-break: clone;
+}
+article .snippet {
+	margin: 20px 0;
+	align-items: start;
+}
+article .snippet button {
+	margin: 13px 0 13px auto;
+}
+article table {
+	border-collapse: collapse;
+	width: 100%;
+	margin: 20px 0 25px;
+	font-size: 15px;
+}
+article tr {
+	border-bottom: 1px solid var(--rule);
+}
+article th {
+	font-weight: 600;
+	text-align: left;
+	background: #eaeee5;
+}
+article td,
+article th {
+	padding: 12px 14px;
+	vertical-align: top;
+}
+article .snippet pre {
+	word-break: break-word;
+}
+article td:first-child {
+	width: 37%;
+}
+@media (max-width: 860px) {
+	.reference {
+		display: block;
+		padding-block: 30px 60px;
+	}
+	article,
+	article h1 + p {
+		font-size: 16px;
+	}
+	article h2 {
+		font-size: 29px;
+	}
+	article td,
+	article th {
+		padding: 10px 6px;
+		font-size: 14px;
+	}
+	article .snippet {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		padding: 0 0 12px;
+	}
+	article .snippet button {
+		margin: 0 12px 0 auto;
+	}
+}
+
+.mobile-index {
+	display: none;
+}
+@media (max-width: 860px) {
+	aside {
+		display: none;
+	}
+	.mobile-index {
+		display: block;
+		margin-bottom: 26px;
+		padding-bottom: 14px;
+		border-bottom: 1px solid var(--rule);
+	}
+	.mobile-index summary {
+		font-weight: 550;
+		cursor: pointer;
+	}
+	.mobile-index div {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 10px 15px;
+		margin-top: 16px;
+		font-size: 14px;
+	}
+}

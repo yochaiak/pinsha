@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Private security report
+    url: https://github.com/yochaiak/pinsha/security/advisories/new
+    about: Report a potential vulnerability privately.
+  - name: CLI guide
+    url: https://yochaiak.github.io/pinsha/docs.html
+    about: Check supported references, configuration and exit codes.

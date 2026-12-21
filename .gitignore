@@ -36,3 +36,4 @@ lerna-debug.log*
 tests/temp/
 project-contents.md
 site/worker.js
+site/docs.html

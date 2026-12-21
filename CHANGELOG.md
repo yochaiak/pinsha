@@ -1,45 +1,17 @@
 # Changelog
 
-All notable changes to this project will be documented in this file.
+## Unreleased
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## 1.0.0 · 2026-12-21
 
-## [1.0.0] - 2024-12-30
+First tagged GitHub release. [Release notes and installation](https://github.com/yochaiak/pinsha/releases/tag/v1.0.0)
 
-### 🎉 Initial Release
+- Scan local workflows, reusable workflow calls, subpath actions and composite manifests. Report file and line locations with console, JSON and Markdown output.
+- Resolve GitHub.com tags and branches in bounded batches, reuse lookups within a run and verify historical commit SHAs with the API.
+- Preview exact edits and update literal references without reformatting surrounding YAML. Refuse ambiguous edits, abbreviated commit IDs and unsafe file replacements.
+- Enforce full commit SHAs in CI with `scan --strict-mode`. Choose `validate --strict-mode` to also check availability.
+- Try the shared parser in the [browser playground](https://yochaiak.github.io/pinsha/#playground). No workflow upload is required.
 
-#### Features
-- **GitHub Actions Scanner**: Scan workflows for unpinned actions
-- **Automated Pinning**: Pin actions to their current SHA with a single command
-- **Action Filtering**: Include/exclude specific actions from operations
-- **Multiple Output Formats**: Console, JSON, and Markdown reports
-- **GitHub Enterprise Support**: Full support for GHE installations
-- **Smart Caching**: Efficient resolution with TTL caches
-- **Git & API Resolvers**: Dual resolution strategies for reliability
-- **YAML Preservation**: Maintains formatting, quotes, and comments
-- **Recursive Discovery**: Finds workflows in subdirectories
-- **Docker Support**: Handles Docker actions with digest pinning
+### Migrating from the untagged checkout
 
-#### Architecture Highlights
-- Unified resolver pattern for consistent ref→SHA resolution
-- AST-based YAML processing for accurate source mapping
-- Proper error handling with user-friendly messages
-- TypeScript with strict mode for type safety
-- Comprehensive configuration via CLI, config files, and environment variables
-
-#### Security
-- Only 40-character SHAs considered pinned (no short SHAs)
-- SHA validation to ensure commits exist
-- Rate limiting with exponential backoff
-- Secure credential handling
-
-#### Developer Experience
-- Progress indicators for long operations
-- Debug logging throughout
-- Helpful validation messages
-- Pre-push hooks for quality assurance
-
-## [Unreleased]
-
-<!-- Future changes will be documented here by changesets -->
+Use Node.js 22.12 or newer. Install the release archive or run `npm ci` and `npm run build` to compile the checkout. The executable is `dist/bin.js`. Pass `--config` for YAML or JSON settings. Regenerate old sample files containing unsupported fields such as `vulnerabilities`. JSON schema 2.0.0 reports `pinCoverage` and removes the old estimated security score. [Review the exit codes](docs/guide.md#exit-codes) before updating CI.

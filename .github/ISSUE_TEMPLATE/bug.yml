@@ -1,0 +1,35 @@
+name: Bug report
+description: Report a reproducible problem with the CLI or browser scanner.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please remove secrets and private paths. Use [private reporting](https://github.com/yochaiak/pinsha/security/advisories/new) for security issues.
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Include Pinsha, Node.js and OS versions, or your browser version for the playground.
+    validations:
+      required: true
+  - type: textarea
+    id: workflow
+    attributes:
+      label: Minimal workflow
+      description: Share the smallest redacted example that reproduces the issue.
+      render: yaml
+  - type: textarea
+    id: steps
+    attributes:
+      label: Reproduction steps
+      description: Include the exact command, flags and any relevant config. Omit tokens.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and actual behavior
+      description: Include the exit code and any relevant error messages.
+    validations:
+      required: true

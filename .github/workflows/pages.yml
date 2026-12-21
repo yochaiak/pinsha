@@ -2,7 +2,7 @@ name: Pages
 on:
   push:
     branches: [main]
-    paths: ["site/**", "src/**", "scripts/playground.worker.js", "package*.json", ".github/workflows/pages.yml"]
+    paths: ["site/**", "src/**", "scripts/playground.worker.js", "scripts/build-site.mjs", "docs/guide.md", "package*.json", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:

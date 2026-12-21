@@ -1,141 +1,32 @@
-# Release Process
+# Releasing Pinsha
 
-This project uses [Changesets](https://github.com/changesets/changesets) for version management and release automation.
+Release automation lives in [release.yml](.github/workflows/release.yml). A version tag builds and publishes a GitHub release. An explicit dispatch against that tag publishes the same archive to npm.
 
-## How to Release
+## Prepare
 
-### 1. During Development
+1. Update the version in `package.json` and `package-lock.json` with `npm version X.Y.Z --no-git-tag-version`. Preserve the package name `pinsha`.
+2. Write `docs/releases/vX.Y.Z.md` and update `CHANGELOG.md`. Update versioned download URLs and examples in the README, guide and landing page.
+3. Run `npm ci`, `npm run check`, `npm run test:package`, `npm audit` and `npm run bench`. Review `npm pack --dry-run` and the resolved actions with `node dist/bin.js validate --strict-mode`.
+4. Merge the reviewed changes to `main`. Check the Node and operating system matrix and the Pages deployment before tagging.
 
-When you make changes that should be included in the next release:
+## Publish to GitHub
 
-```bash
-# Create a changeset for your changes
-npm run changeset
+From a clean, up-to-date `main` checkout, run the following commands.
 
-# Select the type of change:
-# - patch: Bug fixes and minor updates (1.0.0 -> 1.0.1)
-# - minor: New features that are backward compatible (1.0.0 -> 1.1.0)
-# - major: Breaking changes (1.0.0 -> 2.0.0)
-
-# Write a description of your changes
-# This will be included in the CHANGELOG
+```sh
+version=$(node -p 'require("./package.json").version')
+git tag -a "v$version" -m "Pinsha v$version"
+git push origin "v$version"
 ```
 
-### 2. Automated Release Flow
+Watch [Release](https://github.com/yochaiak/pinsha/actions/workflows/release.yml). The workflow checks the tag, tests the package outside the checkout, verifies action commits and attaches the tested tarball and SHA-256 checksum. Confirm both downloads and run the README install in a new project. A failed job can be rerun after resolving transient errors. For a source fix, use a new version.
 
-When changesets are pushed to `main`:
+## Publish the same archive to npm
 
-1. **Changesets GitHub Action** creates/updates a "Version Packages" PR
-2. This PR accumulates all changesets and shows what will be released
-3. Review the PR to see:
-   - Version bumps
-   - CHANGELOG updates
-   - All changes included
+Select the existing version tag when dispatching **Release**. Enable the npm input only when publication is intended. The workflow verifies the checksum, package name and version. The npm job needs publishing access through the repository's npm authentication or [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/).
 
-4. **Merge the PR** to trigger the release:
-   - Updates version in package.json
-   - Updates CHANGELOG.md
-   - Publishes to npm
-   - Creates GitHub release with notes
-
-### 3. Manual Release (if needed)
-
-```bash
-# Update versions and changelog locally
-npm run version
-
-# Review changes
-git diff
-
-# Commit changes
-git add .
-git commit -m "chore: release"
-
-# Push to trigger release
-git push
-
-# Publish to npm (usually done by CI)
-npm run release
+```sh
+gh workflow run release.yml --ref "v$version" -f npm=true
 ```
 
-## Emergency Hotfix Process
-
-For critical fixes that need immediate release:
-
-```bash
-# Create hotfix branch
-git checkout -b hotfix/critical-fix
-
-# Make your fix and commit
-git add .
-git commit -m "fix: critical issue"
-
-# Create changeset
-npm run changeset
-# Select 'patch' for hotfix
-
-# Push and create PR to main
-git push origin hotfix/critical-fix
-
-# After PR is merged, the automated release will handle the rest
-```
-
-## Version Strategy
-
-- **Major (1.0.0 -> 2.0.0)**: Breaking changes
-  - Removing features
-  - Changing CLI arguments
-  - Incompatible config changes
-
-- **Minor (1.0.0 -> 1.1.0)**: New features
-  - New commands
-  - New options (backward compatible)
-  - New output formats
-
-- **Patch (1.0.0 -> 1.0.1)**: Bug fixes
-  - Fixing bugs
-  - Performance improvements
-  - Documentation updates
-
-## Pre-release Versions
-
-For testing before official release:
-
-```bash
-# Create a pre-release changeset
-npm run changeset pre enter rc
-
-# Make changes and create changesets as normal
-npm run changeset
-
-# Release RC version (1.1.0-rc.0)
-npm run version
-npm run release
-
-# Exit pre-release mode when ready
-npm run changeset pre exit
-```
-
-## Troubleshooting
-
-### Release PR not created
-- Ensure changesets exist in `.changeset/` folder
-- Check GitHub Actions for errors
-- Verify `NPM_TOKEN` secret is set
-
-### npm publish fails
-- Check npm authentication: `npm whoami`
-- Verify package.json is valid
-- Ensure version doesn't already exist on npm
-
-### Version not updating
-- Run `npm run version` manually
-- Check for uncommitted changesets
-- Ensure you're on the main branch
-
-## CI/CD Secrets Required
-
-Configure these in GitHub repository settings:
-
-- `NPM_TOKEN`: npm automation token for publishing
-- `GITHUB_TOKEN`: Automatically provided by GitHub Actions
+Check `npm view "pinsha@$version" version dist.integrity` and install the published version in a fresh project. Keep GitHub archive instructions usable independently of registry access. Never commit tokens or print them in release logs.

@@ -1,468 +1,90 @@
-# Pinsha 🔒
+[![Pinsha — Pin GitHub Actions to a full SHA](https://raw.githubusercontent.com/yochaiak/pinsha/main/site/banner.png)](https://yochaiak.github.io/pinsha/)
 
-[![npm version](https://img.shields.io/npm/v/pinsha.svg)](https://www.npmjs.com/package/pinsha)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Node.js Version](https://img.shields.io/node/v/pinsha.svg)](https://nodejs.org)
+[![CI](https://github.com/yochaiak/pinsha/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yochaiak/pinsha/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/yochaiak/pinsha?color=226642)](https://github.com/yochaiak/pinsha/releases/latest)
+[![Node.js 22.12+](https://img.shields.io/badge/Node.js-22.12%2B-255843)](https://nodejs.org/)
+[![MIT](https://img.shields.io/badge/license-MIT-444)](https://github.com/yochaiak/pinsha/blob/main/LICENSE)
+[![Sponsor](https://img.shields.io/badge/%E2%99%A5-Sponsor-bc3455)](https://github.com/sponsors/yochaiak)
 
-> Pin your GitHub Actions to full commit SHAs for maximum supply-chain security
+**[Try the scanner](https://yochaiak.github.io/pinsha/#playground)** · [CLI guide](https://yochaiak.github.io/pinsha/docs.html) · [CI example](https://yochaiak.github.io/pinsha/docs.html#continuous-integration) · [Release notes](https://github.com/yochaiak/pinsha/releases)
 
-A CLI tool that enforces GitHub Actions security best practices by pinning all actions to their full 40-character commit SHAs.
+A tag like `@v7` can point to different code tomorrow. **Pinsha** finds floating GitHub Actions references, resolves each one to a full commit SHA, and edits only the reference in your YAML.
 
-## 🚀 Features
-
-- **🔍 Scan** - Detect unpinned GitHub Actions in your workflows
-- **📌 Pin** - Automatically pin actions to their current commit SHAs
-- **✅ Validate** - Verify all actions are properly pinned with full 40-character SHAs
-- **🔐 Secure** - Strict SHA-only policy (design decision: no short SHA expansion)
-- **🌐 Enterprise Ready** - Full GitHub Enterprise Server (GHES) support via Git
-- **⚡ Fast** - Parallel resolution with intelligent caching
-- **🎯 Precise** - Structure-aware YAML parsing with position-preserving replacements
-- **🔧 Flexible** - Git-based resolution with CDN fallback for public repos
-
-## 📋 Requirements
-
-- **Node.js**: >= 18.0.0 (for ES modules and fetch API)
-- **Git**: Required for primary resolution method
-- **GitHub Token**: Optional, for authenticating Git HTTPS to private repos
-- **SSH Key**: Alternative to token for private repository access
-
-## 🛠️ Installation
-
-### Global Installation (Recommended)
-```bash
-npm install -g pinsha
+```diff
+-      - uses: 'actions/checkout@v7' # Fetch the repository
++      - uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' # Fetch the repository
 ```
 
-### Local Installation
-```bash
-npm install --save-dev pinsha
-```
+## Get started
 
-### Using npx (No Installation)
-```bash
+With **Node.js 22.12+**, install the versioned package from [GitHub Releases](https://github.com/yochaiak/pinsha/releases/tag/v1.0.0) in your project.
+
+```sh
+npm install -D https://github.com/yochaiak/pinsha/releases/download/v1.0.0/pinsha-1.0.0.tgz
 npx pinsha scan
+npx pinsha pin --dry-run
 ```
 
-## 🎯 Quick Start
+Review the proposed commits. When you're ready to edit the files, run the following commands and check the final diff before committing. A tag can move between runs.
 
-```bash
-# Scan workflows for unpinned actions
-pinsha scan
-
-# Preview changes without applying (recommended first step)
-pinsha pin --dry-run
-
-# Pin all actions (modifies files in place)
-pinsha pin
-
-# Validate all actions are properly pinned
-pinsha validate
-
-# Fail CI if validation fails (exit code 1 on issues)
-pinsha validate --strict-mode
+```sh
+npx pinsha pin
+git diff -- .github/workflows
+npx pinsha validate --strict-mode
 ```
 
-## 📖 Commands
+| Command | What it does | Network |
+| --- | --- | --- |
+| `scan` | Shows the file, line, reference and pin coverage. Supports JSON and Markdown. | Offline |
+| `pin --dry-run` | Previews the exact commits that would replace tags and branches. | Git or GitHub API |
+| `pin` | Rewrites resolvable refs in place, preserving comments, quotes and line endings. | Git or GitHub API |
+| `validate` | Checks whether GitHub can return each pinned commit. | GitHub API |
+| `init` | Creates a starter YAML or JSON configuration without overwriting an existing file. | Offline |
 
-### `scan` - Security Analysis
+## Check pull requests
 
-Scan your workflows for unpinned actions and generate security reports.
-
-```bash
-pinsha scan [options]
-```
-
-**Options:**
-- `-w, --workflows-path <path>` - Path to workflows directory (default: `.github/workflows`)
-- `-o, --output-format <format>` - Output format: `console` (default), `json`, `markdown`
-- `-f, --output-file <path>` - Save report to file
-- `--exclude-actions <actions...>` - Actions to exclude (e.g., `actions/checkout`)
-- `--include-only-actions <actions...>` - Only scan specific actions
-- `--max-concurrency <n>` - Limit concurrent operations (default: 5)
-
-**Exit Codes:**
-- `0` - Success
-- `1` - Error occurred
-
-### `pin` - Automatic Pinning
-
-Pin all unpinned actions to their current commit SHAs. **Warning:** This modifies files in place unless `--dry-run` is used.
-
-```bash
-pinsha pin [options]
-```
-
-**Options:**
-- `-w, --workflows-path <path>` - Path to workflows directory
-- `-d, --dry-run` - Preview changes without applying them (recommended)
-- `--exclude-actions <actions...>` - Actions to exclude from pinning
-- `--include-only-actions <actions...>` - Only pin specific actions
-- `--github-token <token>` - GitHub token for HTTPS authentication
-
-**Exit Codes:**
-- `0` - Success (all actions pinned or already pinned)
-- `1` - Error occurred or some actions failed to resolve
-
-**What Gets Pinned:**
-- ✅ Branch references (e.g., `main`, `master`)
-- ✅ Tags (e.g., `v1`, `v1.2.3`)
-- ❌ Short SHAs (rejected by design - must specify full SHA)
-- ❌ Local actions (`./.github/actions/*`) - detected but skipped
-- ❌ Docker actions - skipped unless already using digest
-- ❌ Dynamic expressions (`${{ matrix.action }}`) - unresolvable
-
-### `validate` - Compliance Check
-
-Validate that all actions are properly pinned to full 40-character SHAs.
-
-```bash
-pinsha validate [options]
-```
-
-**Options:**
-- `-w, --workflows-path <path>` - Path to workflows directory
-- `--strict-mode` - Exit with code 1 if any issues found
-- `-v, --verbose` - Show detailed validation results
-
-**Exit Codes:**
-- `0` - All actions properly pinned (or `--strict-mode` not set)
-- `1` - Issues found with `--strict-mode` enabled
-
-### `init` - Configuration Setup
-
-Create a configuration file for persistent settings.
-
-```bash
-pinsha init [options]
-```
-
-**Options:**
-- `--format <format>` - Config format: `yaml` (default) or `json`
-
-## ⚙️ Configuration
-
-### Configuration File
-
-Create `.pinsha.yml` or `.pinsha.json` in your project root:
+Commit `package.json` and `package-lock.json`, then add this job to your workflow. It checks the pin format on disk without a GitHub API token.
 
 ```yaml
-# .pinsha.yml
-workflowsPath: .github/workflows
-excludeActions:
-  - dependabot/*
-maxConcurrency: 10
-gitProtocol: https  # or ssh
-useGitResolverFirst: true  # default: true
-includePRRefs: true  # default: true - set false for faster resolution
-verbose: false
-strictMode: false
-
-# For GitHub Enterprise Server (hostname only)
-# baseUrl: github.enterprise.com
-
-# SSH Configuration (when gitProtocol: ssh)
-# sshKeyPath: ~/.ssh/id_rsa
-# knownHostsPath: ~/.ssh/known_hosts
-
-# Unsafe options (not recommended for production)
-# unsafeAllowInsecureSSL: false
-# unsafeAllowInsecureSSH: false
-```
-
-### Environment Variables
-
-```bash
-# Authentication (for private repos via HTTPS)
-export GITHUB_TOKEN=ghp_xxxxxxxxxxxxxxxxxxxx
-
-# Git Protocol Selection
-export PINSHA_GIT_PROTOCOL=ssh  # or https
-export PINSHA_SSH_KEY_PATH=~/.ssh/id_rsa
-
-# GitHub Enterprise Server (hostname only, no protocol)
-export PINSHA_BASE_URL=github.enterprise.com
-
-# Resolution Options
-export PINSHA_USE_GIT_RESOLVER_FIRST=true
-export PINSHA_INCLUDE_PR_REFS=false  # Set false for faster resolution
-
-# CI Options
-export PINSHA_STRICT_MODE=true
-export PINSHA_MAX_CONCURRENCY=20
-```
-
-## 🔧 Resolution Methods
-
-Pinsha uses two methods to resolve action references to SHAs:
-
-### 1. **Git Resolver** (Primary)
-- Uses `git ls-remote` for accurate, real-time resolution
-- Supports both HTTPS and SSH protocols
-- Works with private repositories (with proper authentication)
-- Works with GitHub Enterprise Server
-- Resolves branches, tags, and PR refs (when enabled)
-- **Authentication:**
-  - HTTPS: Uses GitHub token via `http.extraheader`
-  - SSH: Uses SSH key authentication
-
-### 2. **CDN Fallback** (Limited)
-- Activates when Git resolver fails
-- Uses GitHub.com's raw content CDN and limited unauthenticated API calls
-- **Limitations:**
-  - ❌ No private repository support
-  - ❌ No GitHub Enterprise Server support
-  - ❌ No PR ref resolution
-  - ❌ May have stale data (CDN cache)
-  - ❌ Subject to rate limits
-
-### Authentication Matrix
-
-| Repository Type | Protocol | Authentication Method | Configuration |
-|----------------|----------|----------------------|---------------|
-| Public | HTTPS | None required | Default |
-| Public | SSH | SSH key | `--git-protocol ssh` |
-| Private | HTTPS | GitHub token | `GITHUB_TOKEN` env var |
-| Private | SSH | SSH key | `--git-protocol ssh` |
-| GHES | HTTPS | Token + baseUrl | Token + `--base-url` |
-| GHES | SSH | SSH key + baseUrl | SSH + `--base-url` |
-
-## 🔐 Security Policy
-
-### No Short SHA Expansion
-
-Pinsha **intentionally refuses** to expand short SHAs (7-39 characters), even though technically possible via API. This is a security design decision:
-
-- **Immutability**: Only full 40-character SHAs guarantee cryptographic commit identity
-- **Collision Safety**: Short SHAs can become ambiguous as repositories grow
-- **Policy Enforcement**: Forces explicit, unambiguous action pinning
-
-If you have short SHAs in your workflows, you must manually replace them with full SHAs.
-
-### Format Preservation
-
-Pinsha preserves your workflow formatting:
-- ✅ Comments on the same line as `uses:` statements
-- ✅ Original indentation (spaces/tabs)
-- ✅ Line endings (LF/CRLF)
-- ✅ YAML structure and anchors
-- ⚠️ Complex YAML constructs are preserved but not fully CST-reconstructed
-
-### Token Security
-
-- Tokens are injected into Git via `http.extraheader` (present in Git process environment)
-- Tokens are sanitized from all log output
-- Never commit tokens to your repository
-- Use SSH keys for enhanced security when possible
-
-## 🏢 GitHub Enterprise Server
-
-GHES is fully supported via the Git resolver:
-
-```bash
-# Set hostname only (no protocol or path)
-export PINSHA_BASE_URL=github.enterprise.com
-pinsha scan
-
-# Or in configuration
-baseUrl: github.enterprise.com  # hostname only!
-```
-
-**Important:**
-- Provide hostname only (e.g., `github.enterprise.com`)
-- Do NOT include protocol (`https://`) or API paths (`/api/v3`)
-- CDN fallback does not work with GHES - Git resolver only
-- For self-signed certificates, set `GIT_SSL_CAINFO` or `GIT_SSL_CAPATH`
-
-## 📊 Output Formats
-
-### Console (Default)
-```
-✓ Scan completed
-┌─────────────────┬────────┐
-│ Total Workflows │ 5      │
-│ Total Actions   │ 23     │
-│ Pinned Actions  │ 18     │
-│ Unpinned        │ 5      │
-│ Security Score  │ 78/100 │
-└─────────────────┴────────┘
-```
-
-### JSON
-```json
-{
-  "schemaVersion": "1.0.0",
-  "report": {
-    "timestamp": "2024-01-15T10:30:00Z",
-    "totalFiles": 5,
-    "totalActions": 23,
-    "totalPinned": 18,
-    "totalUnpinned": 5,
-    "results": [...]
-  }
-}
-```
-
-### Markdown
-```markdown
-# 🔒 Pinsha Security Scan Report
-**Security Score:** 78/100
-```
-
-## 🚦 CI/CD Integration
-
-### GitHub Actions
-```yaml
-name: Security Check
-on: [push, pull_request]
-
 jobs:
-  pinsha:
+  action-pins:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11
-      
-      - uses: actions/setup-node@60edb5dd545a775178f52524783378180af0d1f8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: '18'
-      
-      - run: npm install -g pinsha
-      
-      - name: Validate Actions
-        run: pinsha validate --strict-mode
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - run: npx --no-install pinsha scan --strict-mode
 ```
 
-### Pre-commit Hook
-```yaml
-# .pre-commit-config.yaml
-repos:
-  - repo: local
-    hooks:
-      - id: pinsha-validate
-        name: Validate GitHub Actions are pinned
-        entry: pinsha validate --strict-mode
-        language: system
-        files: '^\.github/workflows/.*\.ya?ml$'
+`--strict-mode` returns `4` for unpinned references. Strict validation also fails for unverifiable commits. Missing workflow files in strict mode and malformed YAML return `1`. [See all exit codes](https://yochaiak.github.io/pinsha/docs.html#exit-codes).
+
+## Choose what to check
+
+```sh
+npx pinsha scan -o json > actions.json
+npx pinsha scan -o markdown -f reports/actions.md
+npx pinsha scan -w .github/actions
+npx pinsha pin --dry-run --include-only-actions 'actions/*'
+npx pinsha init
+npx pinsha scan --config .pinsha.yml
 ```
 
-## ⚡ Performance & Limits
+The default directory is `.github/workflows`. Use `--config` to load YAML or JSON explicitly. Flags override environment variables, which override config values. Set `GITHUB_TOKEN` in the environment for private repositories or higher API limits.
 
-### Concurrency
-- Default: 5 concurrent operations
-- Tune with `--max-concurrency` based on your network and API limits
-- Higher values may trigger rate limiting
+Pinsha checks remote steps, subpath actions, reusable workflows and composite manifests in the selected directory. Local actions and Docker images are skipped. Short SHAs need a full SHA supplied by the maintainer. Dynamic references require manual review and fail strict checks.
 
-### Repository Size Limits
-- Git output capped at 50MB per repository
-- Large repos with >150k refs may hit limits
-- Solution: Disable PR refs (`--no-include-pr-refs`) or use targeted resolution
+**Scope.** Pinsha targets GitHub.com. Pinning fixes a reference to a particular commit. It cannot tell you whether that code is trustworthy or free of vulnerabilities. [Read the reference rules](https://yochaiak.github.io/pinsha/docs.html#reference-rules) and [GitHub’s action security guidance](https://docs.github.com/en/actions/reference/security/secure-use#using-third-party-actions).
 
-### PR Refs Performance Impact
-- Including PR refs significantly increases resolution time
-- Default: `true` (comprehensive but slower)
-- For faster scans: `--no-include-pr-refs` or set `includePRRefs: false`
+## Support Pinsha
 
-## 🔍 Troubleshooting
+If Pinsha saves you time reviewing workflow changes, [sponsor Yochai Akoka on GitHub](https://github.com/sponsors/yochaiak). Sponsorship supports work on YAML compatibility, integration tests and release maintenance.
 
-### Common Error Codes
+A small failing workflow makes a great contribution. [Open an issue](https://github.com/yochaiak/pinsha/issues/new/choose), [contribute a fix](https://github.com/yochaiak/pinsha/blob/main/CONTRIBUTING.md), or [report a security problem privately](https://github.com/yochaiak/pinsha/security/advisories/new).
 
-| Code | Meaning | Solution |
-|------|---------|----------|
-| `AUTH` | Authentication failed | Check GitHub token or SSH key |
-| `NOT_FOUND` | Repository not found | Verify repo exists and access rights |
-| `NETWORK` | Network error | Check connection and proxy settings |
-| `TIMEOUT` | Operation timed out | Increase timeout or reduce concurrency |
-| `SSL` | SSL certificate error | Set `GIT_SSL_CAINFO` for custom CAs |
-| `SSH` | SSH connection failed | Check SSH key and known_hosts |
-| `GIT_MISSING` | Git not installed | Install Git |
-| `DNS` | DNS resolution failed | Check network/DNS configuration |
-| `SHORT_SHA` | Short SHA detected | Replace with full 40-char SHA |
-| `OUTPUT_LIMIT` | Git output too large | Disable PR refs or use filters |
-
-### Private Repository Access
-
-**HTTPS with Token:**
-```bash
-export GITHUB_TOKEN=ghp_xxxxxxxxxxxxxxxxxxxx
-pinsha pin
-```
-
-**SSH with Key:**
-```bash
-pinsha pin --git-protocol ssh \
-  --ssh-key-path ~/.ssh/id_rsa \
-  --known-hosts-path ~/.ssh/known_hosts
-```
-
-### GitHub Enterprise Certificates
-
-For self-signed certificates:
-```bash
-export GIT_SSL_CAINFO=/path/to/ca-bundle.crt
-# or
-export GIT_SSL_CAPATH=/path/to/ca-certs/
-pinsha pin
-```
-
-### Proxy Configuration
-
-Git respects standard proxy environment variables:
-```bash
-export HTTP_PROXY=http://proxy.company.com:8080
-export HTTPS_PROXY=http://proxy.company.com:8080
-pinsha pin
-```
-
-## 🛡️ Security Best Practices
-
-- **Always use full 40-character SHAs** - Never rely on short SHAs
-- **Review changes before applying** - Use `--dry-run` first
-- **Run under version control** - Ensure you can revert if needed
-- **Rotate tokens regularly** - Don't use long-lived tokens
-- **Prefer SSH over HTTPS tokens** - More secure for automated workflows
-- **Pin your own workflows** - Apply pinning to your CI/CD definitions too
-- **Validate in CI** - Add `pinsha validate --strict-mode` to your pipeline
-
-## 📝 Limitations
-
-- **Local actions** (`./.github/actions/*`) - Detected but cannot be pinned
-- **Docker actions** - Currently skipped unless already using digest (digest pinning planned)
-- **Dynamic expressions** (`${{ matrix.action }}`) - Cannot resolve runtime expressions
-- **CDN fallback** - No private repos, no GHES, may be stale
-- **Short SHA expansion** - Intentionally not supported (security decision)
-
-## 🤝 Contributing
-
-Contributions are welcome! Please see our [Contributing Guide](CONTRIBUTING.md).
-
-```bash
-# Development setup
-git clone https://github.com/yochaiakoka/pinsha.git
-cd pinsha
-npm install
-npm run dev
-
-# Run tests
-npm test
-npm run test:coverage
-
-# Build
-npm run build
-```
-
-## 📄 License
-
-MIT © [Yochai Akoka](https://github.com/yochaiak)
-
-## 🔗 Links
-
-- [NPM Package](https://www.npmjs.com/package/pinsha)
-- [GitHub Repository](https://github.com/yochaiak/pinsha)
-- [Issue Tracker](https://github.com/yochaiak/pinsha/issues)
-- [Security](https://github.com/yochaiak/pinsha/security)
-- [Changelog](CHANGELOG.md)
-
----
-
-Made with ❤️ for the DevSecOps community
+[MIT License](https://github.com/yochaiak/pinsha/blob/main/LICENSE) © Yochai Akoka
