@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 1.3.0 · 2026-12-21
+
+- Scan repository workflow files and local action manifests together with `scan --repository`.
+- Trace local composite actions and reusable workflows to their callers with `scan --trace-local`.
+- Verify pinned action and workflow paths with the opt-in `validate --check-targets` mode.
+
+[Release notes](https://github.com/yochaiak/pinsha/releases/tag/v1.3.0)
+
 ## 1.2.0 · 2026-12-21
 
 - Save and apply a Git patch containing the exact reviewed pins with `pin --patch`.
