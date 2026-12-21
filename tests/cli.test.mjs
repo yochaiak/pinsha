@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { hash } from "node:crypto";
 import {
+	closeSync,
 	mkdirSync,
 	mkdtempSync,
+	openSync,
 	readFileSync,
 	rmSync,
 	symlinkSync,
@@ -39,11 +42,18 @@ function project(t) {
 	}
 	function run(
 		args,
-		{ status = 0, env = {}, entry = bin, offlineAPI = false } = {},
+		{
+			status = 0,
+			env = {},
+			entry = bin,
+			offlineAPI = false,
+			stdout = "pipe",
+		} = {},
 	) {
 		const preload = offlineAPI ? ["--import", "./github.mjs"] : [];
 		const result = spawnSync(process.execPath, [...preload, entry, ...args], {
 			cwd,
+			stdio: ["pipe", stdout, "pipe"],
 			env: {
 				SystemRoot: process.env.SystemRoot,
 				PATH: "",
@@ -878,6 +888,193 @@ test("a saved patch pins the reviewed SHA offline with byte-exact context", (t) 
 	);
 	run(["scan", "--strict-mode"]);
 	assert.equal(run(["pin", "--patch"]).stdout, "");
+});
+
+test("a pin review uses the same lookups and exact patch bytes as an ordinary preview", (t) => {
+	const { cwd, run, read, write } = project(t);
+	const other = "tools/setup/action.yaml";
+	const manifest =
+		"runs:\n  using: composite\n  steps:\n    - uses: demo/tools@v1\n";
+	write(other, manifest);
+	write(
+		"github.mjs",
+		`${read("github.mjs")}
+		import { appendFileSync } from "node:fs";
+		const lookup = globalThis.fetch;
+		globalThis.fetch = async (url) => {
+			appendFileSync("lookups", decodeURIComponent(String(url)) + "\\n");
+			return lookup(url);
+		};`,
+	);
+	const offline = {
+		offlineAPI: true,
+		env: { GITHUB_TOKEN: "secret-test-token" },
+	};
+	const roots = ["--file", other, "--file", workflow, "--no-git-resolver"];
+	const args = ["pin", "--patch", ...roots];
+	const expected = run(args, offline).stdout;
+	const requests = read("lookups");
+	assert.equal(requests.match(/\/ref\/tags\/v1\n/g)?.length, 1);
+	write("lookups", "");
+	const path = "review files/pins.json";
+	const { stdout, stderr } = run(
+		[...args, "--report-json", path, "--verbose"],
+		offline,
+	);
+	assert.equal(stdout, expected);
+	assert.equal(read("lookups"), requests);
+	applyPatch(cwd, stdout, true);
+	assert.doesNotMatch(stderr + read(path), /secret-test-token/);
+	const { schemaVersion, command, mode, generator, report } = JSON.parse(
+		read(path),
+	);
+	assert.equal(schemaVersion, "1.0.0");
+	assert.equal(command, "pin");
+	assert.equal(mode, "patch");
+	assert.deepEqual(generator, { name: "pinsha", version: pkg.version });
+	assert.equal(report.complete, true);
+	assert.equal(report.patchSha256, hash("sha256", stdout));
+	assert.equal(report.totals.files, 2);
+	assert.equal(report.totals.proposed, 2);
+	assert.deepEqual(
+		report.results.map(({ file, line, uses }) => [file, line, uses]),
+		[
+			[workflow, 4, "demo/tools/setup@v1"],
+			[other, 4, "demo/tools@v1"],
+		],
+	);
+	for (const row of report.results) {
+		assert.equal(row.outcome, "proposed");
+		assert.equal(row.sha, sha);
+		assert.equal(row.commitUrl, `https://github.com/demo/tools/commit/${sha}`);
+	}
+
+	// A configured dry run is a preview too. Shared report options cannot
+	// redirect this command's human-readable output or its JSON review.
+	write("preview.yml", "dryRun: true\noutputFile: ignored.json\n");
+	const dry = ["fix", "-c", "preview.yml", ...roots];
+	const withoutReview = run(dry, offline);
+	const reviewed = run([...dry, "--report-json", path], offline);
+	assert.equal(reviewed.stdout, withoutReview.stdout);
+	assert.match(reviewed.stdout, /Would pin 2/);
+	const dryRun = JSON.parse(read(path));
+	assert.equal(dryRun.mode, "dry-run");
+	assert.equal(dryRun.report.patchSha256, undefined);
+	assert.deepEqual(dryRun.report.results, report.results);
+	assert.throws(() => read("ignored.json"), { code: "ENOENT" });
+	assert.equal(read(workflow), source);
+	assert.equal(read(other), manifest);
+});
+
+test("a partial pin review records the failed lookup but publishes no patch", (t) => {
+	const { run, read, write } = project(t);
+	const other = ".github/workflows/second.yml";
+	const missing = source.replace("@v1", "@missing");
+	write(other, missing);
+	const path = "pins.json";
+	const args = ["pin", "--patch", "--no-git-resolver", "--report-json", path];
+	const result = run(args, { status: 2, offlineAPI: true });
+	assert.equal(result.stdout, "");
+	assert.match(result.stderr, /No patch emitted/);
+	const { report } = JSON.parse(read(path));
+	assert.equal(report.complete, false);
+	assert.equal(report.patchSha256, undefined);
+	assert.equal(report.totals.proposed, 1);
+	assert.equal(report.totals.failed, 1);
+	assert.equal(report.results[0].sha, sha);
+	const failure = report.results[1];
+	assert.equal(failure.file, other);
+	assert.equal(failure.outcome, "failed");
+	assert.equal(failure.code, "not_found_or_inaccessible");
+	assert.equal(failure.sha, undefined);
+	assert.equal(read(workflow), source);
+	assert.equal(read(other), missing);
+
+	// An invalid input replaces an earlier review, without attempting a lookup.
+	write("github.mjs", "globalThis.fetch = () => process.exit(99);");
+	write(other, "jobs: [");
+	assert.equal(run(args, { status: 1, offlineAPI: true }).stdout, "");
+	const invalid = JSON.parse(read(path)).report;
+	assert.equal(invalid.complete, false);
+	assert.equal(invalid.errors[0].code, "input_error");
+	assert.equal(invalid.errors[0].file, other);
+	assert.deepEqual(invalid.results, []);
+	assert.equal(invalid.patchSha256, undefined);
+});
+
+test("dry-run reviews distinguish manual work from skipped references without any lookups", (t) => {
+	const { run, read, write } = project(t);
+	const manual = source.replace("@v1", `@\${{ matrix.tag }}`);
+	const mixed = `${manual}      - uses: ./local
+      - uses: docker://alpine:3
+      - uses: demo/tools@${sha}
+`;
+	write(workflow, mixed);
+	write("github.mjs", "globalThis.fetch = () => process.exit(99);");
+	const args = ["pin", "--no-git-resolver", "--report-json", "review.json"];
+	const offline = { offlineAPI: true };
+	run([...args, "--dry-run"], offline);
+	const { report } = JSON.parse(read("review.json"));
+	assert.equal(report.complete, false);
+	assert.equal(report.totals.manual, 1);
+	assert.equal(report.totals.skipped, 3);
+	assert.equal(report.totals.failed, 0);
+	assert.deepEqual(
+		report.results.map((row) => row.outcome),
+		["manual", "skipped", "skipped", "skipped"],
+	);
+	assert.equal(report.results[0].code, "dynamic");
+	assert.equal(run([...args, "--patch"], { ...offline, status: 2 }).stdout, "");
+	assert.deepEqual(JSON.parse(read("review.json")).report, report);
+	assert.equal(read(workflow), mixed);
+});
+
+test("review paths cannot trigger writes in direct pin mode or replace selected inputs", (t) => {
+	const { run, read, write } = project(t);
+	write("github.mjs", "globalThis.fetch = () => process.exit(99);");
+	const offline = { status: 1, offlineAPI: true };
+	const args = ["pin", "--no-git-resolver", "--file", workflow];
+	const path = "review.json";
+	const direct = run([...args, "--report-json", path], offline);
+	assert.equal(direct.stdout, "");
+	assert.match(direct.stderr, /requires --patch or --dry-run/);
+	assert.throws(() => read(path), { code: "ENOENT" });
+
+	const config = "preview.json";
+	const policy = JSON.stringify({ dryRun: true });
+	write(config, policy);
+	for (const output of [workflow, config]) {
+		const collision = run(
+			[...args, "-c", config, "--report-json", `./${output}`],
+			offline,
+		);
+		assert.equal(collision.stdout, "");
+		assert.match(collision.stderr, /Cannot overwrite/);
+	}
+	assert.equal(read(workflow), source);
+	assert.equal(read(config), policy);
+	write(config, JSON.stringify({ dryRun: true, pinReportPath: path }));
+	assert.match(run([...args, "-c", config], offline).stderr, /pinReportPath/);
+	assert.throws(() => read(path), { code: "ENOENT" });
+});
+
+test("a redirected patch and JSON review must use different files", (t) => {
+	const { cwd, run, read, write } = project(t);
+	const path = "review.json";
+	write("github.mjs", "globalThis.fetch = () => process.exit(99);");
+	// Match the shell opening stdout before executing Pinsha, without launching a shell.
+	const stdout = openSync(join(cwd, path), "w");
+	try {
+		const result = run(
+			["pin", "--patch", "--no-git-resolver", "--report-json", path],
+			{ stdout, status: 1, offlineAPI: true },
+		);
+		assert.match(result.stderr, /separate report path/);
+	} finally {
+		closeSync(stdout);
+	}
+	assert.equal(read(path), "");
+	assert.equal(read(workflow), source);
 });
 
 function installUpdateFixture({ read, write }, release) {

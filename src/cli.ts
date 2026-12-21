@@ -16,6 +16,7 @@ async function optionsFor(command: Command): Promise<CLIOptions> {
 		gitResolver,
 		includePrRefs,
 		patch,
+		reportJson,
 		repository: repositoryScope,
 		file,
 		manifest,
@@ -65,6 +66,15 @@ async function optionsFor(command: Command): Promise<CLIOptions> {
 	if (repositoryScope) options.repository = true;
 	if (manifest) options.manifests = manifest;
 	if (patch) options.patch = true;
+	if (reportJson !== undefined) {
+		if (!patch && !options.dryRun)
+			throw new Error("--report-json requires --patch or --dry-run.");
+		if (!reportJson.trim() || reportJson === "-")
+			throw new Error("--report-json requires a separate file path.");
+		options.pinReportPath = reportJson;
+		// Keep an explicitly supplied config safe from report writes.
+		if (config) options.config = config;
+	}
 	return options;
 }
 
@@ -112,7 +122,7 @@ Examples:
   pinsha scan --repository --manifest tools/setup/action.yml
   pinsha scan -o markdown -f report.md
   pinsha pin --dry-run
-  pinsha pin --patch > pinsha.patch
+  pinsha pin --patch --report-json review.json > pinsha.patch
   pinsha update owner/repo --from <full-sha> --to v1.2.3 > update.patch
   pinsha validate --strict-mode
   pinsha scan -c .pinsha.yml
@@ -187,6 +197,10 @@ Examples:
 			"Print a Git patch without writing workflows (implies --dry-run)",
 		)
 		.option("-d, --dry-run", "Show planned edits without writing workflows")
+		.option(
+			"--report-json <path>",
+			"Save a JSON review of proposed pins with --patch or --dry-run",
+		)
 		.option(
 			"--annotate-version",
 			"Append a version comment when pinning a verified exact SemVer tag",

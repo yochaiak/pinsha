@@ -160,4 +160,5 @@ export interface CLIOptions extends ConfigOptions {
 	files?: string[];
 	config?: string;
 	patch?: boolean;
+	pinReportPath?: string;
 }

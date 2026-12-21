@@ -147,6 +147,38 @@ describe("command dispatch", () => {
 		);
 	});
 
+	it("restricts JSON reviews to pin previews and keeps the path outside shared configuration", async () => {
+		const cli = await setupCLI();
+		expect(
+			cli.commands
+				.filter((cmd) =>
+					cmd.options.some((opt) => opt.long === "--report-json"),
+				)
+				.map((cmd) => cmd.name()),
+		).toEqual(["pin"]);
+		const review = ["--report-json", "my review.json"];
+		vi.stubEnv("PINSHA_DRY_RUN", "false");
+		await expect(run("pin", ...review)).rejects.toThrow(
+			/requires --patch or --dry-run/,
+		);
+		for (const value of ["", " ", "-"])
+			await expect(
+				run("pin", "--patch", `--report-json=${value}`),
+			).rejects.toThrow(/file path/);
+		expect(pinCommand).not.toHaveBeenCalled();
+
+		await run("pin", "--patch", ...review);
+		await run("fix", ...review, "-d");
+		vi.stubEnv("PINSHA_DRY_RUN", "true");
+		await run("pin", ...review);
+		for (const [options] of vi.mocked(pinCommand).mock.calls) {
+			expect(options.pinReportPath).toEqual("my review.json");
+			expect(options.patch || options.dryRun).toBe(true);
+			expect(options).not.toHaveProperty("outputFile");
+		}
+		expect(pinCommand).toHaveBeenCalledTimes(3);
+	});
+
 	describe("workflow scope", () => {
 		const from = "a".repeat(40);
 		const selectors = ["org/tool", "--from", from, "--to", "v1.2.3"];
