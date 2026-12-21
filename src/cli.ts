@@ -2,6 +2,11 @@ import { Command, Option } from "commander";
 import type { CLIOptions } from "./types/index.js";
 import { getPackageMetadata } from "./utils/version.js";
 
+function collectPath(path: string, paths: string[] = []): string[] {
+	paths.push(path);
+	return paths;
+}
+
 async function optionsFor(command: Command): Promise<CLIOptions> {
 	const {
 		baseline,
@@ -12,11 +17,20 @@ async function optionsFor(command: Command): Promise<CLIOptions> {
 		includePrRefs,
 		patch,
 		repository: repositoryScope,
+		file,
 		manifest,
 		unsafeAllowInsecureSsl,
 		unsafeAllowInsecureSsh,
 		...flags
 	} = command.optsWithGlobals();
+	// Reject conflicting explicit selectors before reading configuration or inputs.
+	if (
+		file &&
+		(repositoryScope || manifest || flags.workflowsPath !== undefined)
+	)
+		throw new Error(
+			"Use --file without --repository, --manifest or --workflows-path.",
+		);
 	const { loadOptions } = await import("./config/config-loader.js");
 	const options = await loadOptions(config, {
 		...flags,
@@ -40,6 +54,13 @@ async function optionsFor(command: Command): Promise<CLIOptions> {
 		throw new Error(
 			"Use either --repository or --workflows-path. Remove any custom workflowsPath setting for repository discovery.",
 		);
+	if (file) {
+		if (options.workflowsPath !== ".github/workflows")
+			throw new Error(
+				"Remove the custom workflowsPath setting or PINSHA_WORKFLOWS_PATH before using --file.",
+			);
+		options.files = file;
+	}
 	if (baseline !== undefined) options.baseline = baseline;
 	if (repositoryScope) options.repository = true;
 	if (manifest) options.manifests = manifest;
@@ -87,6 +108,7 @@ export async function setupCLI(): Promise<Command> {
 			`
 Examples:
   pinsha scan --strict-mode
+  pinsha scan --file .github/workflows/ci.yml --file tools/setup/action.yml
   pinsha scan --repository --manifest tools/setup/action.yml
   pinsha scan -o markdown -f report.md
   pinsha pin --dry-run
@@ -105,6 +127,11 @@ Examples:
 				"-w, --workflows-path <path>",
 				"Workflow directory (default .github/workflows)",
 			)
+			.option<string[]>(
+				"--file <path>",
+				"Select one workflow or action manifest by repository-relative path (repeatable)",
+				collectPath,
+			)
 			.option(
 				"--repository",
 				"Include workflows and action manifests at the root and under .github/actions",
@@ -112,7 +139,7 @@ Examples:
 			.option<string[]>(
 				"--manifest <path>",
 				"Include another action.yml or action.yaml with --repository (repeatable)",
-				(value, previous = []) => [...previous, value],
+				collectPath,
 			)
 			.option(
 				"--exclude-actions <patterns...>",

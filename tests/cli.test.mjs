@@ -880,12 +880,161 @@ test("a saved patch pins the reviewed SHA offline with byte-exact context", (t) 
 	assert.equal(run(["pin", "--patch"]).stdout, "");
 });
 
+function installUpdateFixture({ read, write }, release) {
+	const tree = "d".repeat(40);
+	write(
+		"github.mjs",
+		`${read("github.mjs")}
+		const previous = globalThis.fetch;
+		globalThis.fetch = async (url) => {
+			const path = decodeURIComponent(String(url));
+			const base = "https://api.github.com/repos/demo/tools/git/";
+			if(path === base + "commits/${release}") return Response.json({sha:"${release}", tree:{sha:"${tree}"}});
+			if(path === base + "trees/${tree}") return Response.json({sha:"${tree}", truncated:false, tree:[
+				{path:"action.yml", type:"blob", mode:"100644", sha:"${sha}"}
+			]});
+			return previous(url);
+		};`,
+	);
+}
+
+test("exact selections limit scan, pin, update and validation to the named files", (t) => {
+	const { cwd, write, read, run } = project(t);
+	const custom = "extra tools/action.yaml";
+	const nested = "local/action.yml";
+	const release = "b".repeat(40);
+	const manifest =
+		"runs:\n  using: composite\n  steps:\n    - uses: demo/tools@v1\n";
+	const entry = `${source.replace("/setup@", "@")}      - uses: ./local\n`;
+	write(workflow, entry);
+	write(custom, manifest);
+	write(nested, manifest);
+	write("action.yml", manifest);
+	write(".github/workflows/other.yml", "jobs: [");
+	installUpdateFixture({ read, write }, release);
+	const selection = [
+		"--file",
+		custom,
+		"--file",
+		workflow,
+		"--file",
+		`./${custom}`,
+	];
+	const scan = ["scan", ...selection, "--strict-mode", "-o", "json"];
+	const initial = run([...scan, "-f", "report.json"], { status: 4 });
+	assert.equal(initial.stdout, "");
+	const report = JSON.parse(read("report.json")).report;
+	assert.deepEqual(
+		report.results.map((row) => row.file),
+		[workflow, custom],
+	);
+	assert.equal(report.totalUnpinned, 2);
+
+	const offline = { offlineAPI: true };
+	const pin = ["pin", "--no-git-resolver", ...selection];
+	assert.match(run([...pin, "--dry-run"], offline).stdout, /Would pin 2/);
+	const patch = run([...pin, "--patch"], offline).stdout;
+	assert.equal(patch.match(/^diff --git /gm).length, 2);
+	assert.equal(read(workflow), entry);
+	assert.equal(read(custom), manifest);
+	applyPatch(cwd, patch, true);
+	applyPatch(cwd, patch);
+	assert.equal(JSON.parse(run(scan).stdout).report.totalPinned, 2);
+	const validate = ["validate", ...selection, "-o", "json", "--strict-mode"];
+	const checked = JSON.parse(run(validate, offline).stdout).report;
+	assert.equal(checked.totals.files, 2);
+	assert.equal(checked.totals.verified, 2);
+
+	const traced = JSON.parse(
+		run([...scan, "--trace-local"], { status: 4 }).stdout,
+	).report;
+	assert.deepEqual(
+		traced.results.map((row) => row.file),
+		[workflow, custom, nested],
+	);
+	assert.equal(traced.totalUnpinned, 1);
+	const inspected = JSON.parse(
+		run([...validate, "--trace-local"], { status: 4, ...offline }).stdout,
+	).report;
+	assert.equal(inspected.totals.files, 3);
+	assert.equal(inspected.totals.unpinned, 1);
+
+	const update = [
+		"update",
+		"demo/tools",
+		"--from",
+		sha,
+		"--to",
+		release,
+		"--no-git-resolver",
+		...selection,
+	];
+	const change = run(update, offline).stdout;
+	assert.equal(change.match(/^diff --git /gm).length, 2);
+	applyPatch(cwd, change, true);
+	applyPatch(cwd, change);
+	assert.equal(read(workflow), entry.replace("@v1", `@${release}`));
+	assert.equal(read(custom), manifest.replace("@v1", `@${release}`));
+
+	// A manifest-only write must not widen the selection to workflows or local calls.
+	write(custom, manifest);
+	run(["fix", "--no-git-resolver", "--file", custom], offline);
+	assert.equal(read(custom), manifest.replace("@v1", `@${sha}`));
+	assert.equal(read("action.yml"), manifest);
+	assert.equal(read(nested), manifest);
+	assert.equal(read(".github/workflows/other.yml"), "jobs: [");
+	assert.equal(read(workflow), entry.replace("@v1", `@${release}`));
+});
+
+test("a missing selected file prevents every lookup and edit, even with valid earlier inputs", (t) => {
+	const { write, read, run } = project(t);
+	const mixed = `${source}      - uses: demo/tools@${sha}\n`;
+	write(workflow, mixed);
+	write("github.mjs", "globalThis.fetch = () => process.exit(99);");
+	const update = ["update", "demo/tools", "--from", sha, "--to", "v2.0.0"];
+	for (const command of [
+		["scan"],
+		["pin"],
+		update,
+		["validate", "-o", "json"],
+	]) {
+		const result = run(
+			[
+				...command,
+				"--no-git-resolver",
+				"--file",
+				workflow,
+				"--file",
+				"missing/action.yml",
+			],
+			{ status: 1, offlineAPI: true },
+		);
+		assert.match(result.stderr, /Selected file not found/);
+		if (command[0] === "validate")
+			assert.equal(JSON.parse(result.stdout).report.complete, false);
+		else assert.equal(result.stdout, "");
+		assert.equal(read(workflow), mixed);
+	}
+	write("scope.yml", "workflowsPath: elsewhere\n");
+	assert.match(
+		run(["scan", "--file", workflow, "-c", "scope.yml"], { status: 1 }).stderr,
+		/custom workflowsPath/,
+	);
+	write(
+		"scope.yml",
+		"workflowsPath: .github/workflows\nignoreFiles: [build.yml]\n",
+	);
+	assert.match(
+		run(["scan", "--file", workflow, "-c", "scope.yml"], { status: 1 }).stderr,
+		/ignored by ignoreFiles/,
+	);
+});
+
 test("pin and update patches cover only the reviewed workflow and manifest selection", (t) => {
 	const { cwd, run, read, write } = project(t);
 	const custom = "packages/extra action/action.yaml";
 	const release = "b".repeat(40);
 	const unrelated = "c".repeat(40);
-	const tree = "d".repeat(40);
 	const manifest = `runs:
   using: composite
   steps:
@@ -912,20 +1061,7 @@ test("pin and update patches cover only the reviewed workflow and manifest selec
 		"edits.yml",
 		'traceLocal: true\nignoreFiles: [".github/actions/ignored/**"]\n',
 	);
-	write(
-		"github.mjs",
-		`${read("github.mjs")}
-		const previous = globalThis.fetch;
-		globalThis.fetch = async (url) => {
-			const path = decodeURIComponent(String(url));
-			const base = "https://api.github.com/repos/demo/tools/git/";
-			if(path === base + "commits/${release}") return Response.json({sha:"${release}", tree:{sha:"${tree}"}});
-			if(path === base + "trees/${tree}") return Response.json({sha:"${tree}", truncated:false, tree:[
-				{path:"action.yml", type:"blob", mode:"100644", sha:"${sha}"}
-			]});
-			return previous(url);
-		};`,
-	);
+	installUpdateFixture({ read, write }, release);
 	const offline = { offlineAPI: true };
 	const scope = [
 		"--repository",
