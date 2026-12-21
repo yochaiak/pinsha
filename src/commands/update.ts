@@ -16,7 +16,12 @@ import { ConsoleLogger, type Logger } from "../utils/logger.js";
 import { sanitizeError } from "../utils/sanitize.js";
 import { patchPath, workflowPatch } from "../utils/workflow-patch.js";
 import { verificationError } from "./validate.js";
-import { checkParseErrors, createPinner, scanWorkflows } from "./workflows.js";
+import {
+	checkEditPath,
+	checkParseErrors,
+	createPinner,
+	scanInputs,
+} from "./workflows.js";
 
 const fullSha = /^[a-f0-9]{40}$/i;
 interface Request {
@@ -35,7 +40,7 @@ async function readInputs(
 	options: CLIOptions,
 ): Promise<Input[]> {
 	if (options.workflowsPath) patchPath(options.workflowsPath);
-	const scans = await scanWorkflows(options);
+	const scans = await scanInputs(options, "edit");
 	checkParseErrors(scans);
 	const inputs: Input[] = [];
 	for (const scan of scans) {
@@ -163,6 +168,7 @@ async function preview(
 			patches.push(workflowPatch(file, original, result.updatedContent));
 		}
 		for (const { file, original } of inputs) {
+			if (options.repository) await checkEditPath(file);
 			if ((await readWorkflow(file)) !== original)
 				throw new Error(
 					`Workflow changed during preview. Review ${file} and retry.`,

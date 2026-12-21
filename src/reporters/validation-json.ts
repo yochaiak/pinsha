@@ -85,14 +85,29 @@ export class ValidationJsonReporter {
 				message: string;
 				file?: string;
 			}
-		> = (files ?? []).flatMap((file) =>
-			(file.parseErrors ?? []).map((error) => ({
-				code: "input_error" as const,
-				message: "Cannot parse workflow.",
-				file: this.file(file.file),
-				...file[parseErrorPositions]?.get(error),
-			})),
-		);
+		> = [];
+		for (const file of files ?? []) {
+			for (const error of file.parseErrors ?? []) {
+				errors.push({
+					code: "input_error",
+					message: "Cannot parse workflow.",
+					file: this.file(file.file),
+					...file[parseErrorPositions]?.get(error),
+				});
+			}
+			for (const { line, column, message } of file.trace?.errors ?? []) {
+				errors.push({
+					code: "input_error",
+					message: validationText(
+						`Local trace incomplete. ${message}`,
+						this.options.githubToken,
+					),
+					file: this.file(file.file),
+					line,
+					column,
+				});
+			}
+		}
 		if (!complete && !errors.length) {
 			errors.push({
 				code: "input_error",

@@ -17,15 +17,15 @@ A tag like `@v7` can point to different code tomorrow. **Pinsha** finds floating
 
 ## Get started
 
-With **Node.js 22.12+**, install [`@yochaiak/pinsha`](https://www.npmjs.com/package/@yochaiak/pinsha) in your project. It provides the `pinsha` command.
+With **Node.js 22.12+**, install the [verified GitHub release archive](https://github.com/yochaiak/pinsha/releases/tag/v1.7.0) in your project. It provides the `pinsha` command.
 
 ```sh
-npm install -D "@yochaiak/pinsha@1.6.0"
+npm install -D https://github.com/yochaiak/pinsha/releases/download/v1.7.0/yochaiak-pinsha-1.7.0.tgz
 npx pinsha scan
 npx pinsha pin --dry-run
 ```
 
-You can also install the same version directly from the [GitHub release archive](https://github.com/yochaiak/pinsha/releases/tag/v1.6.0).
+If the same release is available on npm, you can use `npm install -D "@yochaiak/pinsha@1.7.0"`. [Check npm availability](https://www.npmjs.com/package/@yochaiak/pinsha?activeTab=versions)
 
 Review the proposed commits. When you're ready to edit the files, run the following commands and check the final diff before committing. A tag can move between runs.
 
@@ -58,7 +58,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: yochaiak/pinsha@9876a90aea4596d39b47a1fc25c68d42cd6a7ca5 # action/v1.6.0
+      - uses: yochaiak/pinsha@0c387c5b7318c9772dfc4c935c2769d81d4f44de # action/v1.7.0
 ```
 
 The action uses strict mode, adds annotations and writes a job summary by default. During migration, the action and CLI can compare with a trusted baseline and fail only on new findings. [CI setup, baseline and SARIF examples](https://yochaiak.github.io/pinsha/docs.html#continuous-integration)
@@ -70,6 +70,8 @@ npx pinsha scan -o json > actions.json
 npx pinsha scan -o markdown -f reports/actions.md
 npx pinsha scan -w .github/actions
 npx pinsha scan --repository --trace-local --strict-mode
+npx pinsha pin --repository --patch > pinsha.patch
+npx pinsha validate --repository --trace-local --check-targets --strict-mode
 npx pinsha pin --dry-run --include-only-actions 'actions/*'
 npx pinsha init
 npx pinsha scan --config .pinsha.yml

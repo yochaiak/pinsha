@@ -3,6 +3,9 @@ on:
   push:
     branches: [main]
     paths: ["site/**", "src/**", "scripts/playground.worker.js", "scripts/build-site.mjs", "docs/guide.md", "package*.json", ".github/workflows/pages.yml"]
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -14,7 +17,11 @@ concurrency:
 
 jobs:
   publish:
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+        (github.event.workflow_run.event == 'push' &&
+         github.event.workflow_run.conclusion == 'success'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -27,16 +34,40 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # Always build reviewed main. Do not consume code or artifacts from the triggering run.
+          ref: refs/heads/main
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           package-manager-cache: false
-      - run: npm ci --ignore-scripts
-      - run: npm run build:site
+      - name: Check that the site's install archive is public
+        id: release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          archive="yochaiak-pinsha-$version.tgz"
+          if gh release view "v$version" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets > "$RUNNER_TEMP/pinsha-pages-release.json" &&
+             jq -e --arg archive "$archive" '
+               .isDraft == false and .isPrerelease == false and
+               any(.assets[]; .name == $archive and .size > 0) and
+               any(.assets[]; .name == "SHA256SUMS" and .size > 0)
+             ' "$RUNNER_TEMP/pinsha-pages-release.json" >/dev/null; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Leaving the current site online until the v$version archive and checksum are public."
+          fi
+      - if: steps.release.outputs.available == 'true'
+        run: npm ci --ignore-scripts
+      - if: steps.release.outputs.available == 'true'
+        run: npm run build:site
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+        if: steps.release.outputs.available == 'true'
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        if: steps.release.outputs.available == 'true'
         with:
           path: site
       - id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        if: steps.release.outputs.available == 'true'

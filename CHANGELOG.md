@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 1.7.0 · 2026-12-21
+
+- Use repository discovery and explicit manifests with `pin`, `update` and `validate`.
+- Include local composite and reusable workflow dependencies in online validation with `--trace-local`.
+- Install the matching GitHub archive directly from each release quick start.
+
+[Release notes](https://github.com/yochaiak/pinsha/releases/tag/v1.7.0)
+
 ## 1.6.0 · 2026-12-21
 
 - Find repository manifests and trace local calls through the standalone GitHub Action.

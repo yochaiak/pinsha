@@ -17,6 +17,7 @@ import { readWorkflow } from "../utils/file-utils.js";
 import { getRepoKey } from "../utils/repo-utils.js";
 
 export interface ScannerOptions {
+	requireActionManifests?: boolean;
 	traceLocal?: boolean;
 	maxConcurrency?: number;
 	excludeActions?: string[];
@@ -85,10 +86,19 @@ export class WorkflowScanner {
 		return mapLimit(files, this.options.maxConcurrency ?? 8, async (file) => {
 			const content = await readWorkflow(file);
 			const cached = parseWorkflow(content);
+			// Repository discovery selects only action manifests outside the
+			// workflow tree. A real workflow may itself be named action.yml.
+			const manifest =
+				this.options.requireActionManifests &&
+				!file.startsWith(".github/workflows/");
 			const { actions, errors, positions, kind } = this.irBuilder.build(
 				cached,
-				this.options.traceLocal,
+				this.options.traceLocal || manifest,
 			);
+			if (manifest && !errors.length && kind !== "action")
+				errors.push(
+					"Expected a composite, JavaScript or Docker action manifest.",
+				);
 			const selected = filterActions(actions, this.options);
 			const stats = new ScannerVisitor({
 				filePath: file,

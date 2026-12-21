@@ -17,7 +17,7 @@ import { escapeRunnerLog } from "../utils/format.js";
 import { ConsoleLogger, type Logger } from "../utils/logger.js";
 import { actionStatus } from "../utils/report-metrics.js";
 import { getPackageVersion } from "../utils/version.js";
-import { checkParseErrors, scanWorkflows } from "./workflows.js";
+import { checkParseErrors, scanInputs } from "./workflows.js";
 
 export function verificationError(
 	action: GitHubAction,
@@ -79,8 +79,15 @@ export class ValidateCommand {
 					: undefined;
 			let results: ScanResult[] | undefined;
 			try {
-				results = await scanWorkflows(this.options);
+				results = await scanInputs(this.options);
 				checkParseErrors(results);
+				for (const { file, trace } of results) {
+					const first = trace?.errors[0];
+					if (first)
+						throw new Error(
+							`Local trace incomplete at ${file}:${first.line}:${first.column}. ${first.message}`,
+						);
+				}
 				if (!results.length) {
 					if (this.options.strictMode)
 						throw new Error("No workflow files found.");

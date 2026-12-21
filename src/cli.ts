@@ -11,7 +11,7 @@ async function optionsFor(command: Command): Promise<CLIOptions> {
 		gitResolver,
 		includePrRefs,
 		patch,
-		repository,
+		repository: repositoryScope,
 		manifest,
 		unsafeAllowInsecureSsl,
 		unsafeAllowInsecureSsh,
@@ -25,11 +25,15 @@ async function optionsFor(command: Command): Promise<CLIOptions> {
 		...(unsafeAllowInsecureSsl && { unsafeAllowInsecureSSL: true }),
 		...(unsafeAllowInsecureSsh && { unsafeAllowInsecureSSH: true }),
 	});
-	// Scan scope, the trusted baseline and patch mode require explicit CLI arguments.
-	if (manifest && !repository)
-		throw new Error("--manifest requires scan --repository.");
+	// A scan configuration must never expand edits or network lookups.
+	// Validation opts into tracing through an explicit flag.
+	const name = command.name();
+	if (name !== "scan" && options.traceLocal !== undefined)
+		options.traceLocal = name === "validate" && flags.traceLocal === true;
+	if (manifest && !repositoryScope)
+		throw new Error(`--manifest requires ${name} --repository.`);
 	if (
-		repository &&
+		repositoryScope &&
 		(flags.workflowsPath !== undefined ||
 			options.workflowsPath !== ".github/workflows")
 	)
@@ -37,7 +41,7 @@ async function optionsFor(command: Command): Promise<CLIOptions> {
 			"Use either --repository or --workflows-path. Remove any custom workflowsPath setting for repository discovery.",
 		);
 	if (baseline !== undefined) options.baseline = baseline;
-	if (repository) options.repository = true;
+	if (repositoryScope) options.repository = true;
 	if (manifest) options.manifests = manifest;
 	if (patch) options.patch = true;
 	return options;
@@ -94,12 +98,21 @@ Examples:
 		);
 
 	function workflows(name: string, description: string) {
-		return program
+		const command = program
 			.command(name)
 			.description(description)
 			.option(
 				"-w, --workflows-path <path>",
 				"Workflow directory (default .github/workflows)",
+			)
+			.option(
+				"--repository",
+				"Include workflows and action manifests at the root and under .github/actions",
+			)
+			.option<string[]>(
+				"--manifest <path>",
+				"Include another action.yml or action.yaml with --repository (repeatable)",
+				(value, previous = []) => [...previous, value],
 			)
 			.option(
 				"--exclude-actions <patterns...>",
@@ -109,17 +122,14 @@ Examples:
 				"--include-only-actions <patterns...>",
 				"Limit to matching owner/repo patterns",
 			);
+		if (name === "scan" || name === "validate")
+			command.option(
+				"--trace-local",
+				"Follow local reusable workflows and composite actions inside this checkout",
+			);
+		return command;
 	}
 	workflows("scan", "Report floating references without contacting GitHub")
-		.option(
-			"--repository",
-			"Scan workflows and action manifests at the root and under .github/actions",
-		)
-		.option<string[]>(
-			"--manifest <path>",
-			"Include another action.yml or action.yaml with --repository (repeatable)",
-			(value, previous = []) => [...previous, value],
-		)
 		.option("--github-annotations", "Emit GitHub Actions annotations on stderr")
 		.addOption(
 			new Option("-o, --output-format <format>", "Report format").choices([
@@ -137,10 +147,6 @@ Examples:
 		.option(
 			"--baseline <path>",
 			"Compare with a trusted JSON report from a base revision",
-		)
-		.option(
-			"--trace-local",
-			"Follow local reusable workflows and composite actions inside this checkout",
 		)
 		.action(async (_, cmd) => {
 			const options = await optionsFor(cmd);
@@ -177,10 +183,10 @@ Examples:
 			"--annotate-version",
 			"Add a verified release comment on uncommented lines",
 		)
-		.action(async (repository, { from, to }, cmd) => {
+		.action(async (ownerRepo, { from, to }, cmd) => {
 			const options = await optionsFor(cmd);
 			const { updateCommand } = await import("./commands/update.js");
-			await updateCommand({ repository, from, to }, options);
+			await updateCommand({ repository: ownerRepo, from, to }, options);
 		});
 	workflows("validate", "Check full commit SHAs against the GitHub API")
 		.addOption(

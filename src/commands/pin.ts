@@ -7,7 +7,12 @@ import { inlineText } from "../utils/format.js";
 import { ConsoleLogger, type Logger } from "../utils/logger.js";
 import { sanitizeError } from "../utils/sanitize.js";
 import { patchPath, workflowPatch } from "../utils/workflow-patch.js";
-import { checkParseErrors, createPinner, scanWorkflows } from "./workflows.js";
+import {
+	checkEditPath,
+	checkParseErrors,
+	createPinner,
+	scanInputs,
+} from "./workflows.js";
 
 export class PinCommand {
 	constructor(
@@ -28,6 +33,8 @@ export class PinCommand {
 			!this.options.patch && this.options.dryRun,
 			file,
 		);
+		if (this.options.repository && original !== result.updatedContent)
+			await checkEditPath(file);
 		if (this.options.patch) {
 			if ((await readWorkflow(file)) !== original)
 				throw new Error(
@@ -53,7 +60,7 @@ export class PinCommand {
 			this.logger.debugOptions("Pinning workflows", this.options);
 			if (patch && this.options.workflowsPath)
 				patchPath(this.options.workflowsPath);
-			const results = await scanWorkflows(this.options);
+			const results = await scanInputs(this.options, "edit");
 			checkParseErrors(results);
 			if (!results.length) this.logger.warn("No workflow files found.");
 			for (const scan of results) {
