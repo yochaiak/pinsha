@@ -57,7 +57,7 @@ export function getMetrics(
 		if (totalUnpinned > dynamic) {
 			recommendations.push(
 				scope.traceLocal
-					? "Use 'pinsha pin --repository --patch' and explicitly include traced manifests outside the default discovery paths."
+					? "Preview with 'pinsha pin --patch' and explicitly select the affected workflow directories or action manifests."
 					: scope.repository
 						? "Preview a patch with 'pinsha pin --repository --patch' and reuse any --manifest flags."
 						: "Preview changes with 'pinsha pin --dry-run' and review the resolved commits.",
