@@ -50,6 +50,7 @@ describe("local dependency tracing", () => {
 	beforeEach(async () => {
 		root = await mkdtemp(join(tmpdir(), "pinsha-trace-"));
 		process.chdir(root);
+		vi.stubEnv("GITHUB_WORKSPACE", process.cwd());
 		vi.spyOn(console, "log").mockImplementation(() => {});
 		vi.spyOn(console, "error").mockImplementation(() => {});
 		vi.stubGlobal(
@@ -64,6 +65,7 @@ describe("local dependency tracing", () => {
 		process.chdir(original);
 		process.exitCode = exitCode;
 		vi.restoreAllMocks();
+		vi.unstubAllEnvs();
 		vi.unstubAllGlobals();
 		await rm(root, { recursive: true, force: true });
 	});
@@ -148,8 +150,8 @@ describe("local dependency tracing", () => {
 		await write(
 			workflow,
 			job(
-				"./${{ matrix.path }}",
-				"$/${{ inputs.directory }}",
+				`./\${{ matrix.path }}`,
+				`$/\${{ inputs.directory }}`,
 				"./js",
 				"./container",
 				"./mixed",
@@ -167,7 +169,7 @@ describe("local dependency tracing", () => {
 			result.stdout.match(/Cannot trace a dynamic local target/g),
 		).toHaveLength(2);
 		expect(result.stdout.match(/Unsupported local target/g)).toHaveLength(3);
-		await write(workflow, job("org/task@${{ matrix.ref }}"));
+		await write(workflow, job(`org/task@\${{ matrix.ref }}`));
 		expect((await scan()).exitCode).toBe(4);
 	});
 
