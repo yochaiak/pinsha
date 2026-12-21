@@ -9,7 +9,7 @@ import { exitManager } from "../utils/exit-manager.js";
 import { checkReportPath, writeAtomic } from "../utils/file-utils.js";
 import { escapeRunnerLog } from "../utils/format.js";
 import { ConsoleLogger, type Logger } from "../utils/logger.js";
-import { getMetrics } from "../utils/report-metrics.js";
+import { getMetrics, noChangedInputs } from "../utils/report-metrics.js";
 import { sanitizeError } from "../utils/sanitize.js";
 import { getPackageVersion } from "../utils/version.js";
 import { checkParseErrors, scanInputs } from "./workflows.js";
@@ -87,7 +87,7 @@ export class ScanCommand {
 			const output = reporter.generate(report);
 			const { outputFile } = this.options;
 			if (outputFile) {
-				await checkReportPath(outputFile, results);
+				await checkReportPath(outputFile, results, this.options);
 				await writeAtomic(outputFile, `${output}\n`);
 				this.logger.success(`Report saved to ${outputFile}`);
 			} else {
@@ -109,11 +109,17 @@ export class ScanCommand {
 						`Local trace incomplete at ${file}:${first.line}. ${first.message}`,
 					);
 			}
-			if (
-				!results.length &&
-				(this.options.strictMode || baseline !== undefined)
-			)
-				throw new Error("No workflow files found.");
+			if (!results.length) {
+				if (this.options.changedFrom !== undefined) {
+					if (
+						outputFile ||
+						this.options.outputFormat === "sarif" ||
+						this.options.outputFormat === "json"
+					)
+						this.logger.info(noChangedInputs);
+				} else if (this.options.strictMode || baseline !== undefined)
+					throw new Error("No workflow files found.");
+			}
 			result.exitCode = exitManager.setExitCode({
 				command: "scan",
 				strictMode: this.options.strictMode ?? false,

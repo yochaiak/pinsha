@@ -15,6 +15,7 @@ import {
 } from "../utils/file-utils.js";
 import { inlineText } from "../utils/format.js";
 import { ConsoleLogger, type Logger } from "../utils/logger.js";
+import { noChangedInputs } from "../utils/report-metrics.js";
 import { sanitizeError } from "../utils/sanitize.js";
 import { getPackageVersion } from "../utils/version.js";
 import { patchPath, workflowPatch } from "../utils/workflow-patch.js";
@@ -35,7 +36,11 @@ async function checkDestination(
 		options.sshKeyPath,
 		options.knownHostsPath,
 	].filter((file): file is string => !!file);
-	await checkReportPath(path, [...inputs, ...extra.map((file) => ({ file }))]);
+	await checkReportPath(
+		path,
+		[...inputs, ...extra.map((file) => ({ file }))],
+		options,
+	);
 	const output = await lstat(path).catch((error: NodeJS.ErrnoException) => {
 		if (error.code !== "ENOENT") throw error;
 	});
@@ -85,7 +90,10 @@ export class PinCommand {
 	): Promise<PinResult> {
 		// Network lookups run before we reopen any file. A parent directory
 		// could have been replaced by a symlink in the meantime.
-		const selected = this.options.repository || this.options.files?.length;
+		const selected =
+			this.options.repository ||
+			this.options.files?.length ||
+			this.options.changedFrom !== undefined;
 		if (selected) await checkEditPath(file);
 		const original = await readWorkflow(file);
 		if (hash("sha256", original) !== digest)
@@ -165,7 +173,11 @@ export class PinCommand {
 				await saveReport();
 				throw error;
 			}
-			if (!results.length) this.logger.warn("No workflow files found.");
+			if (!results.length) {
+				if (this.options.changedFrom !== undefined)
+					this.logger.info(noChangedInputs);
+				else this.logger.warn("No workflow files found.");
+			}
 			for (const scan of results) {
 				const { file, actions } = scan;
 				if (scan.unpinnedCount === 0) {

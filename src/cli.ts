@@ -10,6 +10,7 @@ function collectPath(path: string, paths: string[] = []): string[] {
 async function optionsFor(command: Command): Promise<CLIOptions> {
 	const {
 		baseline,
+		changedFrom,
 		config,
 		from: _from,
 		to: _to,
@@ -25,6 +26,23 @@ async function optionsFor(command: Command): Promise<CLIOptions> {
 		...flags
 	} = command.optsWithGlobals();
 	// Reject conflicting explicit selectors before reading configuration or inputs.
+	if (changedFrom !== undefined) {
+		if (!changedFrom.trim())
+			throw new Error("--changed-from requires a local Git commit.");
+		if (baseline !== undefined)
+			throw new Error(
+				"Use --baseline with a full scan, without --changed-from.",
+			);
+		if (
+			file ||
+			repositoryScope ||
+			manifest ||
+			flags.workflowsPath !== undefined
+		)
+			throw new Error(
+				"Use --changed-from without --file, --repository, --manifest or --workflows-path.",
+			);
+	}
 	if (
 		file &&
 		(repositoryScope || manifest || flags.workflowsPath !== undefined)
@@ -55,12 +73,15 @@ async function optionsFor(command: Command): Promise<CLIOptions> {
 		throw new Error(
 			"Use either --repository or --workflows-path. Remove any custom workflowsPath setting for repository discovery.",
 		);
-	if (file) {
-		if (options.workflowsPath !== ".github/workflows")
+	if (file || changedFrom !== undefined) {
+		if (options.workflowsPath !== ".github/workflows") {
+			const flag = file ? "--file" : "--changed-from";
 			throw new Error(
-				"Remove the custom workflowsPath setting or PINSHA_WORKFLOWS_PATH before using --file.",
+				`Remove the custom workflowsPath setting or PINSHA_WORKFLOWS_PATH before using ${flag}.`,
 			);
-		options.files = file;
+		}
+		if (file) options.files = file;
+		else options.changedFrom = changedFrom;
 	}
 	if (baseline !== undefined) options.baseline = baseline;
 	if (repositoryScope) options.repository = true;
@@ -72,9 +93,10 @@ async function optionsFor(command: Command): Promise<CLIOptions> {
 		if (!reportJson.trim() || reportJson === "-")
 			throw new Error("--report-json requires a separate file path.");
 		options.pinReportPath = reportJson;
-		// Keep an explicitly supplied config safe from report writes.
-		if (config) options.config = config;
 	}
+	// Protect explicit configuration from reports, including empty comparisons.
+	if (config && (reportJson !== undefined || changedFrom !== undefined))
+		options.config = config;
 	return options;
 }
 
@@ -118,6 +140,7 @@ export async function setupCLI(): Promise<Command> {
 			`
 Examples:
   pinsha scan --strict-mode
+  pinsha scan --changed-from origin/main --strict-mode
   pinsha scan --file .github/workflows/ci.yml --file tools/setup/action.yml
   pinsha scan --repository --manifest tools/setup/action.yml
   pinsha scan -o markdown -f report.md
@@ -136,6 +159,10 @@ Examples:
 			.option(
 				"-w, --workflows-path <path>",
 				"Workflow directory (default .github/workflows)",
+			)
+			.option(
+				"--changed-from <base>",
+				"Select changed workflows and action manifests against a local Git commit, including new files",
 			)
 			.option<string[]>(
 				"--file <path>",

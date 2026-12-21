@@ -15,7 +15,7 @@ import { exitManager } from "../utils/exit-manager.js";
 import { checkReportPath, writeAtomic } from "../utils/file-utils.js";
 import { escapeRunnerLog } from "../utils/format.js";
 import { ConsoleLogger, type Logger } from "../utils/logger.js";
-import { actionStatus } from "../utils/report-metrics.js";
+import { actionStatus, noChangedInputs } from "../utils/report-metrics.js";
 import { getPackageVersion } from "../utils/version.js";
 import { checkParseErrors, scanInputs } from "./workflows.js";
 
@@ -58,6 +58,7 @@ export class ValidateCommand {
 		await checkReportPath(
 			outputFile,
 			files ?? (this.options.files ?? []).map((file) => ({ file })),
+			this.options,
 		);
 		await writeAtomic(outputFile, `${output}\n`);
 		this.logger.success(
@@ -92,9 +93,11 @@ export class ValidateCommand {
 						);
 				}
 				if (!results.length) {
-					if (this.options.strictMode)
+					if (this.options.changedFrom !== undefined)
+						this.logger.info(noChangedInputs);
+					else if (this.options.strictMode)
 						throw new Error("No workflow files found.");
-					this.logger.warn("No workflow files found.");
+					else this.logger.warn("No workflow files found.");
 				}
 			} catch (error) {
 				if (json) await this.emit(json.generate(results, data, false), results);

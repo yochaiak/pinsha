@@ -81,12 +81,17 @@ export class SarifReporter implements Reporter {
 
 	constructor(
 		private readonly version: string,
-		options: Pick<CLIOptions, "strictMode" | "baseline" | "workflowsPath"> = {},
+		options: Pick<
+			CLIOptions,
+			"strictMode" | "baseline" | "workflowsPath" | "changedFrom"
+		> = {},
 	) {
 		// Refuse out-of-scope directories before the scan reads any workflow.
 		if (options.workflowsPath)
 			relativePath(options.workflowsPath, this.workspace, true);
-		this.requireFiles = !!options.strictMode || options.baseline !== undefined;
+		this.requireFiles =
+			options.baseline !== undefined ||
+			(!!options.strictMode && options.changedFrom === undefined);
 	}
 
 	generate(report: ScanReport): string {

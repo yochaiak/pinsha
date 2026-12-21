@@ -194,6 +194,56 @@ describe("command dispatch", () => {
 			manifests: ["tools/first/action.yml", "tools/second/action.yaml"],
 		};
 
+		it("threads the Git base through each command independently of update selectors", async () => {
+			const args = ["--changed-from", "HEAD~1"];
+			const scope = { changedFrom: "HEAD~1" };
+			await run("scan", ...args, "--trace-local");
+			await run("validate", ...args, "--trace-local");
+			await run("fix", ...args, "--patch");
+			await run("update", ...selectors, ...args);
+			for (const command of [scanCommand, validateCommand])
+				expect(command).toHaveBeenCalledWith(
+					expect.objectContaining({ ...scope, traceLocal: true }),
+				);
+			expect(pinCommand).toHaveBeenCalledWith(
+				expect.objectContaining({ ...scope, patch: true }),
+			);
+			expect(updateCommand).toHaveBeenCalledWith(
+				expect.objectContaining({ from }),
+				expect.objectContaining(scope),
+			);
+		});
+
+		it.each(["scan", "pin", "update", "validate"])(
+			"guards --changed-from selectors before %s starts",
+			async (name) => {
+				const args = [name, ...(name === "update" ? selectors : [])];
+				await expect(run(...args, "--changed-from=")).rejects.toThrow(
+					/local Git commit/,
+				);
+				args.push("--changed-from", "HEAD");
+				for (const other of [
+					["--repository"],
+					["--manifest", "action.yml"],
+					["--file", "action.yml"],
+					["-w", ".github/workflows"],
+					...(name === "scan" ? [["--baseline", "base.json"]] : []),
+				]) {
+					await expect(
+						run(...args, ...other, "-c", "missing-config.yml"),
+					).rejects.toThrow(/--changed-from/);
+				}
+				vi.stubEnv("PINSHA_WORKFLOWS_PATH", "custom");
+				await expect(run(...args)).rejects.toThrow(
+					/custom workflowsPath.*--changed-from/,
+				);
+				expect(scanCommand).not.toHaveBeenCalled();
+				expect(pinCommand).not.toHaveBeenCalled();
+				expect(updateCommand).not.toHaveBeenCalled();
+				expect(validateCommand).not.toHaveBeenCalled();
+			},
+		);
+
 		it("keeps individually selected paths distinct from report output paths", async () => {
 			const files = [".github/workflows/ci.yml", "tools/action.yml"];
 			const flags = files.flatMap((file) => ["--file", file]);
@@ -292,6 +342,7 @@ describe("command dispatch", () => {
 				expect(options).not.toHaveProperty("repository");
 				expect(options).not.toHaveProperty("manifests");
 				expect(options).not.toHaveProperty("files");
+				expect(options).not.toHaveProperty("changedFrom");
 				expect(options).not.toHaveProperty("traceLocal");
 			}
 		});

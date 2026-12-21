@@ -1095,6 +1095,206 @@ function installUpdateFixture({ read, write }, release) {
 	);
 }
 
+function gitProject(t) {
+	const fixture = project(t);
+	const { cwd } = fixture;
+	const env = {
+		SystemRoot: process.env.SystemRoot,
+		PATH: process.env.PATH,
+		GIT_CONFIG_GLOBAL: join(cwd, "empty-global-config"),
+		GIT_CONFIG_NOSYSTEM: "1",
+		GIT_CEILING_DIRECTORIES: dirname(cwd),
+		GIT_TERMINAL_PROMPT: "0",
+	};
+	function git(...args) {
+		const result = spawnSync(
+			"git",
+			[
+				"-c",
+				"core.autocrlf=false",
+				"-c",
+				"core.hooksPath=disabled-hooks",
+				...args,
+			],
+			{ cwd, env, encoding: "utf8", timeout: 15_000 },
+		);
+		assert.ifError(result.error);
+		assert.equal(result.status, 0, result.stderr);
+		return result.stdout.trim();
+	}
+	git("init", "--quiet");
+	function commit() {
+		git("add", "--all");
+		git(
+			"-c",
+			"user.name=Pinsha",
+			"-c",
+			"user.email=test@example.com",
+			"commit",
+			"--quiet",
+			"-m",
+			"fixture",
+		);
+		return git("rev-parse", "HEAD");
+	}
+	return { ...fixture, commit, offline: { env, offlineAPI: true } };
+}
+
+test("changed-file commands use the working tree plus new manifests without walking unchanged roots", (t) => {
+	const { cwd, read, write, run, commit, offline } = gitProject(t);
+	const custom = "extra tools/action.yaml";
+	const nested = "local/action.yml";
+	const unrelated = ".github/workflows/invalid.yml";
+	const release = "b".repeat(40);
+	const manifest =
+		"runs:\n  using: composite\n  steps:\n    - uses: demo/tools@v1\n";
+	write(unrelated, "jobs: [");
+	write(nested, manifest);
+	write("action.yml", manifest);
+	installUpdateFixture({ read, write }, release);
+	const base = commit();
+	const entry = `${source.replace("/setup@", "@")}      - uses: ./local\n`;
+	write(workflow, entry);
+	write(custom, manifest);
+	const scope = ["--changed-from", base, "--no-git-resolver"];
+	const scan = ["scan", ...scope, "-o", "json", "--strict-mode"];
+	const failing = { ...offline, status: 4 };
+	const initial = JSON.parse(run(scan, failing).stdout).report;
+	assert.deepEqual(
+		initial.results.map(({ file }) => file),
+		[workflow, custom],
+	);
+	assert.equal(initial.totalUnpinned, 2);
+	const traced = JSON.parse(
+		run([...scan, "--trace-local"], failing).stdout,
+	).report;
+	assert.equal(traced.totalUnpinned, 3);
+
+	const pin = ["pin", ...scope, "--patch", "--report-json", "review.json"];
+	const patch = run(pin, offline).stdout;
+	assert.equal(JSON.parse(read("review.json")).report.totals.proposed, 2);
+	assert.equal(patch.match(/^diff --git /gm).length, 2);
+	assert.equal(read(workflow), entry);
+	applyPatch(cwd, patch, true);
+	applyPatch(cwd, patch);
+	assert.equal(JSON.parse(run(scan, offline).stdout).report.totalPinned, 2);
+	const validate = ["validate", ...scope, "-o", "json", "--strict-mode"];
+	assert.equal(
+		JSON.parse(run(validate, offline).stdout).report.totals.verified,
+		2,
+	);
+	const inspected = JSON.parse(
+		run([...validate, "--trace-local"], failing).stdout,
+	).report;
+	assert.equal(inspected.totals.unpinned, 1);
+
+	const update = [
+		"update",
+		"demo/tools",
+		"--from",
+		sha,
+		"--to",
+		release,
+		...scope,
+	];
+	const change = run(update, offline).stdout;
+	assert.equal(change.match(/^diff --git /gm).length, 2);
+	applyPatch(cwd, change, true);
+	applyPatch(cwd, change);
+	const unmatched = run(update, { ...offline, status: 2 });
+	assert.match(unmatched.stderr, /No matching pins.*--changed-from/);
+	assert.equal(unmatched.stdout, "");
+
+	write(custom, manifest);
+	run(["fix", ...scope], offline);
+	assert.equal(read(custom), manifest.replace("@v1", `@${sha}`));
+	assert.equal(read(workflow), entry.replace("@v1", `@${release}`));
+	assert.equal(read(nested), manifest);
+	assert.equal(read("action.yml"), manifest);
+	assert.equal(read(unrelated), "jobs: [");
+});
+
+test("a valid empty comparison succeeds in strict mode and emits complete empty reports", (t) => {
+	const { cwd, read, write, run, commit, offline } = gitProject(t);
+	write("github.mjs", "globalThis.fetch = () => process.exit(99);");
+	write("action.yml", "runs: [");
+	commit();
+	rmSync(join(cwd, workflow));
+	write("other.yml", "jobs: [");
+	const scope = ["--changed-from", "HEAD", "--no-git-resolver"];
+	const strict = [...scope, "--strict-mode", "--trace-local"];
+	const scan = run(["scan", ...strict, "-o", "json"], offline);
+	assert.match(scan.stderr, /No changed workflows/);
+	assert.equal(JSON.parse(scan.stdout).report.totalFiles, 0);
+	const sarif = JSON.parse(
+		run(["scan", ...strict, "-o", "sarif"], offline).stdout,
+	);
+	assert.equal(sarif.runs[0].invocations[0].executionSuccessful, true);
+	assert.deepEqual(sarif.runs[0].results, []);
+	const checked = run(["validate", ...strict, "-o", "json"], offline);
+	assert.match(checked.stderr, /No changed workflows/);
+	const review = run(
+		["pin", ...scope, "--patch", "--report-json", "review.json"],
+		offline,
+	);
+	assert.equal(review.stdout, "");
+	assert.match(review.stderr, /No changed workflows/);
+	for (const output of [checked.stdout, read("review.json")]) {
+		const { report } = JSON.parse(output);
+		assert.equal(report.complete, true);
+		assert.equal(report.totals.files, 0);
+		assert.deepEqual(report.results, []);
+		assert.equal(report.patchSha256, undefined);
+	}
+	const update = ["update", "demo/tools", ...scope, "--to", "v2.0.0", "--from"];
+	const empty = run([...update, sha], offline);
+	assert.equal(empty.stdout, "");
+	assert.match(empty.stderr, /No changed workflows/);
+	const invalid = run([...update, "v1"], { ...offline, status: 1 });
+	assert.match(invalid.stderr, /--from requires/);
+	assert.equal(invalid.stdout, "");
+	assert.throws(() => read(workflow), { code: "ENOENT" });
+	assert.equal(read("action.yml"), "runs: [");
+});
+
+test("comparison reports protect unchanged, deleted and aliased inputs including explicit config", (t) => {
+	const { cwd, read, write, run, commit, offline } = gitProject(t);
+	const gone = ".github/workflows/gone.yml";
+	const config = "settings.json";
+	write(gone, source);
+	write(config, "{}");
+	commit();
+	rmSync(join(cwd, gone));
+	const scope = ["--changed-from", "HEAD", "-c", config];
+	const outputs = [
+		["scan", "-o", "json", "-f", workflow],
+		["scan", "-o", "json", "-f", config],
+		["validate", "-o", "json", "-f", gone],
+		["pin", "--patch", "--report-json", "tools/action.yaml"],
+	];
+	const alias = join(cwd, "alias");
+	symlinkSync(
+		join(cwd, ".github/workflows"),
+		alias,
+		process.platform === "win32" ? "junction" : "dir",
+	);
+	outputs.push(
+		["scan", "-f", "alias/build.yml"],
+		["scan", "-f", "alias/sub/new.yml"],
+	);
+	for (const args of outputs) {
+		const rejected = run([...args, ...scope], { ...offline, status: 1 });
+		assert.equal(rejected.stdout, "");
+		assert.match(rejected.stderr, /Cannot overwrite an input/);
+	}
+	run(["scan", ...scope, "-f", "logs/report.yml"], offline);
+	assert.match(read("logs/report.yml"), /No changed workflows/);
+	assert.equal(read(workflow), source);
+	assert.equal(read(config), "{}");
+	for (const absent of [gone, "tools/action.yaml", "alias/sub/new.yml"])
+		assert.throws(() => read(absent), { code: "ENOENT" });
+});
+
 test("exact selections limit scan, pin, update and validation to the named files", (t) => {
 	const { cwd, write, read, run } = project(t);
 	const custom = "extra tools/action.yaml";

@@ -16,11 +16,19 @@ export function actionStatus(action: GitHubAction) {
 		: "Unpinned";
 }
 
-type ScanScope = Pick<CLIOptions, "repository" | "traceLocal" | "files">;
+export const noChangedInputs =
+	"No changed workflows or action manifests selected.";
+
+type ScanScope = Pick<
+	CLIOptions,
+	"repository" | "traceLocal" | "files" | "changedFrom"
+>;
 
 function previewHint(scope: ScanScope): string {
 	if (scope.files)
 		return "Preview with 'pinsha pin --file PATH --patch'. Repeat --file for each affected workflow or action manifest.";
+	if (scope.changedFrom !== undefined && !scope.traceLocal)
+		return "Preview with 'pinsha pin --changed-from BASE --patch' using the same local Git commit.";
 	if (scope.traceLocal)
 		return "Preview with 'pinsha pin --patch' and explicitly select the affected workflow directories or action manifests.";
 	if (scope.repository)
@@ -49,6 +57,15 @@ export function getMetrics(
 		};
 	}
 	if (total === 0) {
+		if (scope.changedFrom !== undefined)
+			return {
+				pinCoverage: null,
+				recommendations: [
+					results.length
+						? "No remote actions found. Check the --changed-from selection and filters."
+						: noChangedInputs,
+				],
+			};
 		return {
 			pinCoverage: null,
 			recommendations: [
@@ -76,6 +93,7 @@ export function getMetrics(
 	} else {
 		const flags = [
 			scope.files ? "--file PATH" : "",
+			scope.changedFrom !== undefined ? "--changed-from BASE" : "",
 			scope.repository ? "--repository" : "",
 			scope.traceLocal ? "--trace-local" : "",
 		]
