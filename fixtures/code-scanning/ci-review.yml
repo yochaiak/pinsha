@@ -1,3 +1,4 @@
+# An unrelated edit moves the finding to a new line.
 name: Code scanning fixture
 on: [pull_request]
 permissions:
