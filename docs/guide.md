@@ -9,7 +9,7 @@ Use Node.js 22.12 or newer. From the root of your project, install [`@yochaiak/p
 If you installed the original v1.0.0 GitHub archive, run `npm uninstall pinsha` before installing the scoped package. Both provide the same executable.
 
 ```sh
-npm install -D "@yochaiak/pinsha@1.5.1"
+npm install -D "@yochaiak/pinsha@1.6.0"
 npx pinsha --version
 ```
 
@@ -17,10 +17,10 @@ Commit `package.json` and `package-lock.json` so teammates and CI install the sa
 
 ### Install from GitHub
 
-[GitHub Releases](https://github.com/yochaiak/pinsha/releases/tag/v1.5.1) provides the same package and a SHA-256 checksum. If you prefer to install directly from GitHub, use the following command.
+[GitHub Releases](https://github.com/yochaiak/pinsha/releases/tag/v1.6.0) provides the same package and a SHA-256 checksum. If you prefer to install directly from GitHub, use the following command.
 
 ```sh
-npm install -D https://github.com/yochaiak/pinsha/releases/download/v1.5.1/yochaiak-pinsha-1.5.1.tgz
+npm install -D https://github.com/yochaiak/pinsha/releases/download/v1.6.0/yochaiak-pinsha-1.6.0.tgz
 ```
 
 ## First run
@@ -167,6 +167,14 @@ npx pinsha validate --strict-mode --check-targets
 
 After checking the full commit SHA, this option reads GitHub tree metadata for the referenced path. A step action needs an `action.yml` or `action.yaml` file at its root or subdirectory. A reusable workflow needs the exact file under `.github/workflows`. Paths are case-sensitive. The option checks that the referenced file exists and uses the same lookup diagnostics and strict exit code as commit validation. Review the source and action behavior separately.
 
+### Export validation results
+
+```sh
+npx pinsha validate --check-targets --strict-mode -o json -f validation.json
+```
+
+Use `-o json` to emit a validation report. Without `-f`, JSON goes to stdout and diagnostics go to stderr. The top-level `schemaVersion` is `1.0.0` and `command` is `validate`. `report.results` records each reference's path, line, column, pin status and validation outcome. Failed lookups can include a reason code, a target path and retry guidance. Check `report.complete` before relying on the totals. Invalid input returns 1 without running online lookups. Strict policy failures keep exit code 4.
+
 ## Reference rules
 
 | Reference | What Pinsha does |
@@ -287,6 +295,8 @@ jobs:
 
 The default `workflows-path` is `.github/workflows`. Set it to another directory relative to the checkout to scan that directory. The `strict-mode` and `github-annotations` inputs default to `true`. Set `strict-mode: "false"` to report findings without failing the check. GitHub-hosted Linux, macOS and Windows runners are covered by the action's smoke tests.
 
+Set `repository: "true"` to include action manifests as well as workflows, and `trace-local: "true"` to follow local calls and show their callers. When using repository discovery, omit `workflows-path`. To include additional action manifests, provide one checkout-relative path per line under `manifests`.
+
 The action writes scan totals to the GitHub Actions job summary when the runner provides a summary file. Set `job-summary: "false"` to skip the summary and keep step outputs available. Assign the step an `id` to read its outputs in later steps.
 
 | Output | Value |
@@ -391,6 +401,8 @@ jobs:
 
 Keep the two checkout roots separate. The optional `workflows-path` is relative to each checkout. The action annotates new findings and reports baseline totals. Protect the workflow and baseline selection through your repository's reviewed CI policy.
 
+Repository discovery, local tracing and explicit manifests use the same scope in each checkout. A listed manifest must be present in both checkouts. Review scope changes and remove an explicit path when its old manifest is no longer part of the check.
+
 #### Use a JSON baseline with the CLI
 
 Generate a baseline with an ordinary JSON scan from the trusted base revision. Compare it with the candidate checkout using the same Pinsha version, working-directory convention, scan scope and policy. `--baseline` reports new, existing and resolved findings. With strict mode, a new floating reference returns exit code 4. Invalid baseline input or an incomplete scan returns exit code 1.
@@ -422,7 +434,7 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - name: Install Pinsha
-        run: npm --prefix "$RUNNER_TEMP/pinsha-tool" install --ignore-scripts --no-audit "@yochaiak/pinsha@1.5.1"
+        run: npm --prefix "$RUNNER_TEMP/pinsha-tool" install --ignore-scripts --no-audit "@yochaiak/pinsha@1.6.0"
       - name: Read the trusted baseline
         working-directory: base
         run: |

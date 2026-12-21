@@ -20,10 +20,12 @@ A tag like `@v7` can point to different code tomorrow. **Pinsha** finds floating
 With **Node.js 22.12+**, install [`@yochaiak/pinsha`](https://www.npmjs.com/package/@yochaiak/pinsha) in your project. It provides the `pinsha` command.
 
 ```sh
-npm install -D "@yochaiak/pinsha@1.5.1"
+npm install -D "@yochaiak/pinsha@1.6.0"
 npx pinsha scan
 npx pinsha pin --dry-run
 ```
+
+You can also install the same version directly from the [GitHub release archive](https://github.com/yochaiak/pinsha/releases/tag/v1.6.0).
 
 Review the proposed commits. When you're ready to edit the files, run the following commands and check the final diff before committing. A tag can move between runs.
 
@@ -39,7 +41,7 @@ npx pinsha validate --strict-mode
 | `pin --dry-run` | Previews the commits that would replace tags and branches. Add `--patch` to save the reviewed edits for offline application. | Git or GitHub API |
 | `pin` | Rewrites resolvable refs in place, preserving comments, quotes and line endings. | Git or GitHub API |
 | `update` | Prepares a reviewed patch from an existing SHA to a specified tag or SHA. | Git and GitHub API |
-| `validate` | Checks whether GitHub can return each pinned commit. | GitHub API |
+| `validate` | Verifies pinned commits, optionally checks target paths, and can export the results as JSON. | GitHub API |
 | `init` | Creates a starter YAML or JSON configuration without overwriting an existing file. | Offline |
 
 ## Check pull requests
