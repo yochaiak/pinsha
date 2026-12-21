@@ -19,7 +19,11 @@ export async function scanInputs(
 	// A tracing preference must never turn a local call into an edit target.
 	const editing = scope === "edit";
 	const options = editing ? { ...input, traceLocal: false } : input;
+	const changed = options.changedFrom !== undefined;
+	if (changed && scope === "checkout")
+		throw new Error("--changed-from is unavailable for checkout comparisons.");
 	if (
+		!changed &&
 		options.files &&
 		(options.repository ||
 			options.manifests?.length ||
@@ -29,7 +33,7 @@ export async function scanInputs(
 		throw new Error(
 			"Use --file without --repository, --manifest or a custom --workflows-path.",
 		);
-	if (editing) {
+	if (editing && !changed) {
 		if (options.manifests?.length && !options.repository)
 			throw new Error("--manifest requires --repository.");
 		if (
@@ -45,20 +49,14 @@ export async function scanInputs(
 	}
 	// A single CLI directory can live outside the current working tree.
 	// Paired checkouts always require a tree rooted at their own checkout.
-	if (!options.repository && !options.files && scope !== "checkout")
+	if (!options.repository && !options.files && !changed && scope !== "checkout")
 		return scanWorkflows(options);
 	const { RepositoryDiscovery } = await import("../core/discovery.js");
 	const discovery = new RepositoryDiscovery(options.ignoreFiles);
-	const files = options.files
-		? await discovery.selectedFiles(options.files)
-		: options.repository
-			? await discovery.files(options.manifests)
-			: await discovery.workflowFiles(
-					options.workflowsPath ?? ".github/workflows",
-				);
+	const files = await discovery.roots(options);
 	return new WorkflowScanner(undefined, undefined, {
 		...options,
-		requireActionManifests: editing || options.files !== undefined,
+		requireActionManifests: editing || options.files !== undefined || changed,
 	}).scanFiles(files);
 }
 
