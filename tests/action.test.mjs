@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
 	copyFileSync,
+	existsSync,
+	linkSync,
 	mkdirSync,
 	mkdtempSync,
 	readdirSync,
@@ -41,7 +43,7 @@ function project(t) {
 		mkdirSync(dirname(target), { recursive: true });
 		writeFileSync(target, text);
 	}
-	function run(status, inputs = {}) {
+	function run(status, inputs = {}, runner = {}) {
 		const env = {
 			GITHUB_ACTIONS: "true",
 			GITHUB_WORKSPACE: workspace,
@@ -52,6 +54,7 @@ function project(t) {
 			PINSHA_WORKFLOWS_PATH: "missing",
 			PINSHA_STRICT_MODE: "false",
 			PINSHA_OUTPUT_FORMAT: "json",
+			...runner,
 		};
 		for (const [key, spec] of Object.entries(action.inputs)) {
 			env[`INPUT_${key.toUpperCase()}`] = inputs[key] ?? spec.default;
@@ -322,4 +325,130 @@ test("reject links and junctions in a checkout root, its parents or the workflow
 		type,
 	);
 	assert.match(run(1, comparison).stderr, /baseline-workspace.*symbolic link/);
+});
+
+function runnerFiles(workspace) {
+	const dir = dirname(workspace);
+	const env = {
+		GITHUB_OUTPUT: join(dir, "outputs"),
+		GITHUB_STEP_SUMMARY: join(dir, "summary"),
+	};
+	writeFileSync(env.GITHUB_OUTPUT, "");
+	writeFileSync(env.GITHUB_STEP_SUMMARY, "");
+	return {
+		env,
+		outputs: () => readFileSync(env.GITHUB_OUTPUT, "utf8"),
+		summary: () => readFileSync(env.GITHUB_STEP_SUMMARY, "utf8"),
+	};
+}
+
+test("the Action appends a compact summary and exposes declared scan counts", (t) => {
+	const { workspace, write, run } = project(t);
+	const { env, outputs, summary } = runnerFiles(workspace);
+	writeFileSync(env.GITHUB_STEP_SUMMARY, "Earlier summary\n\n");
+	writeFileSync(env.GITHUB_OUTPUT, "earlier=value\n");
+	write(
+		file,
+		`${pinned}      - uses: ./local\n      - uses: docker://alpine\n`,
+	);
+	run(0, {}, env);
+	assert.equal(
+		outputs(),
+		"earlier=value\ncomplete=true\nfiles=1\npinned=1\nunpinned=0\nskipped=2\npin-coverage=100\n",
+	);
+	assert.match(summary(), /^Earlier summary\n\n### Pinsha/);
+	assert.match(summary(), /Pin coverage 100%/);
+	assert.match(summary(), /\| 1 \| 1 \| 0 \| 2 \|/);
+	assert.doesNotMatch(summary(), /Baseline/);
+	assert.deepEqual(Object.keys(action.outputs), [
+		"complete",
+		"files",
+		"pinned",
+		"unpinned",
+		"skipped",
+		"pin-coverage",
+		"new",
+		"existing",
+		"resolved",
+	]);
+});
+
+test("strict failures still publish counts without interpolating untrusted content", (t) => {
+	const { workspace, write, run } = project(t);
+	const { env, outputs, summary } = runnerFiles(workspace);
+	write(".github/workflows/[foreign text](link).yml", source);
+	const { stderr } = run(4, {}, env);
+	assert.match(stderr, /::error file=/);
+	assert.equal(
+		outputs(),
+		"complete=true\nfiles=1\npinned=0\nunpinned=1\nskipped=0\npin-coverage=0\n",
+	);
+	assert.match(summary(), /Strict check failed/);
+	assert.doesNotMatch(summary(), /foreign text|link|demo\/actions/);
+	assert.ok(Buffer.byteLength(summary()) < 1024);
+});
+
+test("runner files receive the same trusted baseline totals as the console", (t) => {
+	const { workspace, write, run } = project(t);
+	const { env, outputs, summary } = runnerFiles(workspace);
+	write(`checkouts/trusted/${file}`, source);
+	write(`checkouts/candidate/${file}`, pinned);
+	const { stdout } = run(0, comparison, env);
+	assert.match(stdout, /0 new · 0 existing · 1 resolved/);
+	assert.match(outputs(), /new=0\nexisting=0\nresolved=1\n$/);
+	assert.match(summary(), /\| New \| Existing \| Resolved \|/);
+	assert.match(summary(), /\| 0 \| 0 \| 1 \|/);
+});
+
+test("malformed, missing and empty scans never present zero findings", (t) => {
+	const { workspace, write, run } = project(t);
+	function incomplete(status, inputs) {
+		const { env, outputs, summary } = runnerFiles(workspace);
+		run(status, inputs, env);
+		assert.equal(outputs(), "complete=false\n");
+		assert.match(summary(), /Scan incomplete/);
+		assert.doesNotMatch(summary(), /\| 0 |secret|100%/);
+	}
+	incomplete(1, comparison);
+	write(".github/workflows/README.md", "no workflows");
+	incomplete(1, {});
+	incomplete(0, { "strict-mode": "false" });
+	write(file, "jobs: [secret");
+	incomplete(1, {});
+});
+
+test("summary opt-out and absent runner files preserve independent outputs", (t) => {
+	const { workspace, write, run } = project(t);
+	write(file, source);
+	const { env, outputs, summary } = runnerFiles(workspace);
+	run(4, { "job-summary": "false" }, env);
+	assert.equal(summary(), "");
+	assert.match(outputs(), /unpinned=1/);
+	run(4, {}, { GITHUB_OUTPUT: env.GITHUB_OUTPUT });
+	assert.equal(outputs().match(/complete=true/g).length, 2);
+	run(4, {}, { GITHUB_STEP_SUMMARY: env.GITHUB_STEP_SUMMARY });
+	assert.match(summary(), /Strict check failed/);
+	assert.match(
+		run(1, { "job-summary": "maybe" }).stderr,
+		/job-summary must be/,
+	);
+});
+
+test("runner writes cannot modify project files or replace an existing exit code", (t) => {
+	const { workspace, write, run } = project(t);
+	write(file, source);
+	const hardlink = join(dirname(workspace), "outside");
+	linkSync(join(workspace, file), hardlink);
+	const { stderr } = run(
+		4,
+		{},
+		{ GITHUB_STEP_SUMMARY: join(workspace, file), GITHUB_OUTPUT: hardlink },
+	);
+	assert.match(stderr, /GITHUB_STEP_SUMMARY/);
+	assert.match(stderr, /GITHUB_OUTPUT/);
+	assert.equal(readFileSync(join(workspace, file), "utf8"), source);
+	const missing = join(dirname(workspace), "missing");
+	run(4, {}, { GITHUB_OUTPUT: missing, GITHUB_STEP_SUMMARY: "relative.md" });
+	assert.equal(existsSync(missing), false);
+	assert.equal(existsSync(join(workspace, "relative.md")), false);
 });

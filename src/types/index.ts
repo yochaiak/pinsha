@@ -133,7 +133,7 @@ export interface ConfigOptions {
 	githubToken?: string | undefined;
 	excludeActions?: Array<string>;
 	includeOnlyActions?: Array<string>;
-	outputFormat?: "json" | "markdown" | "console";
+	outputFormat?: "json" | "markdown" | "console" | "sarif";
 	githubAnnotations?: boolean;
 	outputFile?: string;
 	dryRun?: boolean;

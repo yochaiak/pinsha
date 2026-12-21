@@ -35,7 +35,24 @@ jobs:
           done
           echo "root=$root" >> "$GITHUB_OUTPUT"
       - name: Accept the known finding with a trusted baseline
+        id: baseline
         uses: ./
         with:
           workspace-path: ${{ steps.fixtures.outputs.root }}/candidate
           baseline-workspace: ${{ steps.fixtures.outputs.root }}/base
+      - name: Verify the baseline action outputs
+        shell: bash
+        env:
+          COMPLETE: ${{ steps.baseline.outputs.complete }}
+          FILES: ${{ steps.baseline.outputs.files }}
+          UNPINNED: ${{ steps.baseline.outputs.unpinned }}
+          NEW: ${{ steps.baseline.outputs.new }}
+          EXISTING: ${{ steps.baseline.outputs.existing }}
+          RESOLVED: ${{ steps.baseline.outputs.resolved }}
+        run: |
+          test "$COMPLETE" = true
+          test "$FILES" = 1
+          test "$UNPINNED" = 1
+          test "$NEW" = 0
+          test "$EXISTING" = 1
+          test "$RESOLVED" = 0

@@ -1,6 +1,6 @@
 {
 	"name": "@yochaiak/pinsha",
-	"version": "1.4.0",
+	"version": "1.5.0",
 	"description": "Find floating GitHub Actions references, pin them to full commit SHAs, and check workflow policy in CI.",
 	"type": "module",
 	"publishConfig": {

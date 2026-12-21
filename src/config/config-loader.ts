@@ -13,7 +13,7 @@ const configSchema = z
 		githubToken: z.string(),
 		excludeActions: z.array(z.string()),
 		includeOnlyActions: z.array(z.string()),
-		outputFormat: z.enum(["json", "markdown", "console"]),
+		outputFormat: z.enum(["json", "markdown", "console", "sarif"]),
 		outputFile: z.string().min(1),
 		dryRun: z.boolean(),
 		annotateVersion: z.boolean(),

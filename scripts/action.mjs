@@ -1,7 +1,10 @@
-import { join, normalize } from "node:path";
+import { constants } from "node:fs";
+import { lstat, open, realpath } from "node:fs/promises";
+import { isAbsolute, join, normalize, relative, sep } from "node:path";
 import { ScanCommand } from "../src/commands/scan.ts";
 import { RepositoryDiscovery } from "../src/core/discovery.ts";
 import { WorkflowScanner } from "../src/core/scanner.ts";
+import { actionSummary } from "../src/reporters/action-summary.ts";
 import { ConsoleLogger } from "../src/utils/logger.ts";
 import { sanitizeError } from "../src/utils/sanitize.ts";
 
@@ -43,11 +46,57 @@ async function scanCheckout(root, options) {
 	return new WorkflowScanner(undefined, undefined, options).scanFiles(files);
 }
 
+function outsideWorkspace(root, file) {
+	const path = relative(root, file);
+	return isAbsolute(path) || path.split(sep)[0] === "..";
+}
+
+/** Append only to the runner's pre-existing command files outside the checkout. */
+async function appendRunnerFile(workspace, name, text) {
+	const file = process.env[name];
+	if (!file) return;
+	try {
+		if (
+			!isAbsolute(file) ||
+			!outsideWorkspace(workspace, file) ||
+			!outsideWorkspace(workspace, await realpath(file))
+		)
+			throw new Error();
+		const target = await lstat(file);
+		if (!target.isFile() || target.nlink !== 1) throw new Error();
+		const handle = await open(
+			file,
+			constants.O_WRONLY | constants.O_APPEND | (constants.O_NOFOLLOW ?? 0),
+		);
+		try {
+			const stat = await handle.stat();
+			if (
+				stat.dev !== target.dev ||
+				stat.ino !== target.ino ||
+				stat.nlink !== 1
+			)
+				throw new Error();
+			await handle.writeFile(text);
+		} finally {
+			await handle.close();
+		}
+	} catch {
+		// Optional runner feedback must never replace the scan's exit code.
+		new ConsoleLogger().warn(
+			`Could not append to the runner file for ${name}.`,
+		);
+	}
+}
+
+let workspace;
+let result;
+let showSummary = false;
 try {
 	if (!process.env.GITHUB_WORKSPACE)
 		throw new Error("Missing GITHUB_WORKSPACE.");
 	process.chdir(process.env.GITHUB_WORKSPACE);
-	const workspace = process.cwd();
+	workspace = process.cwd();
+	showSummary = booleanInput("job-summary");
 	const discovery = new RepositoryDiscovery();
 	const candidate = await discovery.directory(
 		directoryInput("workspace-path", "."),
@@ -88,8 +137,18 @@ try {
 	// Normalize runner aliases (e.g. /var and /private/var on macOS) for
 	// repository-relative annotation paths in this process only.
 	process.env.GITHUB_WORKSPACE = process.cwd();
-	await new ScanCommand(options).execute(comparison);
+	result = await new ScanCommand(options).execute(comparison);
 } catch (error) {
 	new ConsoleLogger().error(sanitizeError(error));
 	process.exitCode = 1;
+}
+
+if (workspace) {
+	const { outputs, summary } = actionSummary(result);
+	await appendRunnerFile(workspace, "GITHUB_OUTPUT", outputs);
+	if (
+		showSummary &&
+		process.env.GITHUB_STEP_SUMMARY !== process.env.GITHUB_OUTPUT
+	)
+		await appendRunnerFile(workspace, "GITHUB_STEP_SUMMARY", summary);
 }

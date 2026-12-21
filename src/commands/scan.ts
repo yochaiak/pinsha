@@ -26,6 +26,12 @@ export class ScanCommand {
 
 	private async createReporter(): Promise<Reporter> {
 		switch (this.options.outputFormat) {
+			case "sarif": {
+				const { SarifReporter } = await import(
+					"../reporters/sarif-reporter.js"
+				);
+				return new SarifReporter(await getPackageVersion(), this.options);
+			}
 			case "json":
 				return new JsonReporter(await getPackageVersion());
 			case "markdown":
@@ -63,6 +69,7 @@ export class ScanCommand {
 
 		try {
 			this.logger.debugOptions("Scanning workflows", this.options);
+			const reporter = await this.createReporter();
 			const results = comparison?.results ?? (await this.scanInputs());
 			const totals = {
 				totalFiles: results.length,
@@ -94,7 +101,6 @@ export class ScanCommand {
 			}
 
 			// Keep the report available to CI even on a parse error or strict failure.
-			const reporter = await this.createReporter();
 			const output = reporter.generate(report);
 			const { outputFile } = this.options;
 			if (outputFile) {

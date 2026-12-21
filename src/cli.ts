@@ -126,6 +126,7 @@ Examples:
 				"console",
 				"json",
 				"markdown",
+				"sarif",
 			]),
 		)
 		.option("-f, --output-file <path>", "Write the report to a file")

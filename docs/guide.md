@@ -9,7 +9,7 @@ Use Node.js 22.12 or newer. From the root of your project, install [`@yochaiak/p
 If you installed the original v1.0.0 GitHub archive, run `npm uninstall pinsha` before installing the scoped package. Both provide the same executable.
 
 ```sh
-npm install -D "@yochaiak/pinsha@1.4.0"
+npm install -D "@yochaiak/pinsha@1.5.0"
 npx pinsha --version
 ```
 
@@ -17,10 +17,10 @@ Commit `package.json` and `package-lock.json` so teammates and CI install the sa
 
 ### Install from GitHub
 
-[GitHub Releases](https://github.com/yochaiak/pinsha/releases/tag/v1.4.0) provides the same package and a SHA-256 checksum. If you prefer to install directly from GitHub, use the following command.
+[GitHub Releases](https://github.com/yochaiak/pinsha/releases/tag/v1.5.0) provides the same package and a SHA-256 checksum. If you prefer to install directly from GitHub, use the following command.
 
 ```sh
-npm install -D https://github.com/yochaiak/pinsha/releases/download/v1.4.0/yochaiak-pinsha-1.4.0.tgz
+npm install -D https://github.com/yochaiak/pinsha/releases/download/v1.5.0/yochaiak-pinsha-1.5.0.tgz
 ```
 
 ## First run
@@ -53,7 +53,7 @@ npx pinsha scan -o json > pinsha.json
 npx pinsha scan -o markdown -f reports/actions.md
 ```
 
-`-o` or `--output-format` accepts `console`, `json` or `markdown`. Diagnostics use stderr. `-f` or `--output-file` writes a report and creates missing parent directories. Strict mode still produces a report when it finds unpinned references.
+`-o` or `--output-format` accepts `console`, `json`, `markdown` or `sarif`. Diagnostics use stderr. `-f` or `--output-file` writes a report and creates missing parent directories. Strict mode still produces a report when it finds unpinned references.
 
 Use `--github-annotations` on a GitHub-hosted check to show findings and YAML errors at their source locations. Pinsha limits annotation volume and keeps the complete findings in the report. JSON and Markdown output stay available.
 
@@ -282,10 +282,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: yochaiak/pinsha@0ba2c648151adf8a6fc2d0450ccc1683059f4943 # action/v1.4.0
+      - uses: yochaiak/pinsha@496875ba4daf9f50d7313eeb4c29b5d1f5a77c67 # action/v1.5.0
 ```
 
 The default `workflows-path` is `.github/workflows`. Set it to another directory relative to the checkout to scan that directory. The `strict-mode` and `github-annotations` inputs default to `true`. Set `strict-mode: "false"` to report findings without failing the check. GitHub-hosted Linux, macOS and Windows runners are covered by the action's smoke tests.
+
+The action writes scan totals to the GitHub Actions job summary when the runner provides a summary file. Set `job-summary: "false"` to skip the summary and keep step outputs available. Assign the step an `id` to read its outputs in later steps.
+
+| Output | Value |
+| --- | --- |
+| `complete` | `true` when the action checked at least one workflow and finished the scan. A strict policy failure still has a complete scan. |
+| `files`, `pinned`, `unpinned`, `skipped` | Counts from a complete scan. |
+| `pin-coverage` | Numeric percentage without a percent sign, when the scan has eligible references. |
+| `new`, `existing`, `resolved` | Counts from a complete baseline comparison. |
+
+An incomplete scan reports `complete=false` and leaves the counts unset.
 
 ### Check a repository with the CLI
 
@@ -312,6 +323,42 @@ jobs:
 
 For a separate online check in a trusted job, use `npx --no-install pinsha validate --strict-mode` with a suitable GitHub token. Review changes to the lockfile, workflow and configuration together.
 
+### Upload SARIF to GitHub code scanning
+
+Generate a SARIF 2.1.0 report with `pinsha scan -o sarif`. It includes floating references, dynamic references and locations relative to the checkout. Parser and trace failures appear as tool execution notifications. A baseline includes all current findings and marks each as new or unchanged.
+
+Commit Pinsha as a dev dependency and add this example on a trusted branch where your repository supports code scanning. The upload step uses the checked-out source to calculate fingerprints for the findings.
+
+```yaml
+name: Pinsha code scanning
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - run: npx --no-install pinsha scan -o sarif -f "$RUNNER_TEMP/pinsha.sarif"
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          sarif_file: ${{ runner.temp }}/pinsha.sarif
+          category: pinsha
+```
+
+This job reports findings. Use the strict scan workflow for merge enforcement. Some private repositories need GitHub Code Security to ingest SARIF. Review exported file paths before sharing the report. [GitHub SARIF support and fingerprinting](https://docs.github.com/en/code-security/reference/code-scanning/sarif-files/sarif-support) · [Upload a SARIF file](https://docs.github.com/en/code-security/how-tos/scan-code-for-vulnerabilities/integrate-with-existing-tools/uploading-a-sarif-file-to-github)
+
 ### Enforce only new findings during migration
 
 With the GitHub Action, check out the base revision into a trusted directory and the pull request into a separate candidate directory. Keep both paths relative to the runner workspace. Configure the action to scan from the candidate and compare it with the base. The action scans both checkouts in memory.
@@ -336,7 +383,7 @@ jobs:
         with:
           path: candidate
           persist-credentials: false
-      - uses: yochaiak/pinsha@0ba2c648151adf8a6fc2d0450ccc1683059f4943 # action/v1.4.0
+      - uses: yochaiak/pinsha@496875ba4daf9f50d7313eeb4c29b5d1f5a77c67 # action/v1.5.0
         with:
           workspace-path: candidate
           baseline-workspace: trusted
@@ -375,7 +422,7 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - name: Install Pinsha
-        run: npm --prefix "$RUNNER_TEMP/pinsha-tool" install --ignore-scripts --no-audit "@yochaiak/pinsha@1.4.0"
+        run: npm --prefix "$RUNNER_TEMP/pinsha-tool" install --ignore-scripts --no-audit "@yochaiak/pinsha@1.5.0"
       - name: Read the trusted baseline
         working-directory: base
         run: |
