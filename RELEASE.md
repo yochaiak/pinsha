@@ -4,8 +4,8 @@ Release automation lives in [release.yml](.github/workflows/release.yml). A vers
 
 ## Prepare
 
-1. Update the version in `package.json` and `package-lock.json` with `npm version X.Y.Z --no-git-tag-version`. Preserve the package name `pinsha`.
-2. Write `docs/releases/vX.Y.Z.md` and update `CHANGELOG.md`. Update versioned download URLs and examples in the README, guide and landing page.
+1. Update the version in `package.json` and `package-lock.json` with `npm version X.Y.Z --no-git-tag-version`. Keep the public npm package name `@yochaiak/pinsha` and the executable name `pinsha`.
+2. Write `docs/releases/vX.Y.Z.md` and update `CHANGELOG.md`. Update the versioned npm install commands, download URLs and examples in the README, guide and landing page.
 3. Run `npm ci`, `npm run check`, `npm run test:package`, `npm audit` and `npm run bench`. Review `npm pack --dry-run` and the resolved actions with `node dist/bin.js validate --strict-mode`.
 4. Merge the reviewed changes to `main`. Check the Node and operating system matrix and the Pages deployment before tagging.
 
@@ -29,4 +29,14 @@ Select the existing version tag when dispatching **Release**. Enable the npm inp
 gh workflow run release.yml --ref "v$version" -f npm=true
 ```
 
-Check `npm view "pinsha@$version" version dist.integrity` and install the published version in a fresh project. Keep GitHub archive instructions usable independently of registry access. Never commit tokens or print them in release logs.
+Check `npm view "@yochaiak/pinsha@$version" version dist.integrity` and install the published version in a fresh project. Keep GitHub archive instructions usable independently of registry access. Never commit tokens or print them in release logs.
+
+If CI lacks npm publishing access, an authorized maintainer with [npm two-factor authentication](https://docs.npmjs.com/configuring-two-factor-authentication/) can publish the verified GitHub archive directly. From an empty directory, set `version` to the release number without the leading `v` and run these commands.
+
+```sh
+gh release download "v$version" -R yochaiak/pinsha -p "yochaiak-pinsha-$version.tgz" -p SHA256SUMS
+shasum -a 256 -c SHA256SUMS
+npm publish "./yochaiak-pinsha-$version.tgz" --access public --ignore-scripts
+```
+
+Confirm the package name and version before approving publication. Download the registry tarball with `npm pack "@yochaiak/pinsha@$version"` in a separate directory and compare its digest with the GitHub checksum.

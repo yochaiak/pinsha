@@ -37,7 +37,9 @@ jobs:
           npm run check
           npm audit --audit-level=moderate
           npm run test:package
-          sha256sum pinsha-*.tgz > SHA256SUMS
+          archive="yochaiak-pinsha-${GITHUB_REF_NAME#v}.tgz"
+          sha256sum "$archive" > SHA256SUMS
+          echo "ARCHIVE=$archive" >> "$GITHUB_ENV"
       - name: Verify the action commits on GitHub
         run: node dist/bin.js validate --strict-mode
         env:
@@ -46,7 +48,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "$GITHUB_REF_NAME" pinsha-*.tgz SHA256SUMS \
+          gh release create "$GITHUB_REF_NAME" "$ARCHIVE" SHA256SUMS \
             --verify-tag --title "Pinsha $GITHUB_REF_NAME" --notes-file "docs/releases/$GITHUB_REF_NAME.md"
 
   npm:
@@ -66,10 +68,16 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release download "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" -p 'pinsha-*.tgz' -p SHA256SUMS
-          sha256sum --check SHA256SUMS
-          tar xOf "pinsha-${GITHUB_REF_NAME#v}.tgz" package/package.json | jq -e --arg tag "$GITHUB_REF_NAME" '.name == "pinsha" and ("v" + .version) == $tag'
+          set -euo pipefail
+          archive="yochaiak-pinsha-${GITHUB_REF_NAME#v}.tgz"
+          gh release download "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" -p "$archive" -p SHA256SUMS
+          # Verify the digest and the exact filename of the archive we will publish.
+          sha256sum "$archive" | cmp - SHA256SUMS
+          tar -xOf "$archive" package/package.json | jq -e --arg tag "$GITHUB_REF_NAME" '
+            .name == "@yochaiak/pinsha" and ("v" + .version) == $tag and .bin.pinsha == "dist/bin.js"
+          '
+          echo "ARCHIVE=$archive" >> "$GITHUB_ENV"
       - name: Publish to npm
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npm publish "pinsha-${GITHUB_REF_NAME#v}.tgz" --ignore-scripts --access public --provenance
+        run: npm publish "$ARCHIVE" --ignore-scripts --access public --provenance

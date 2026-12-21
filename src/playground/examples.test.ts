@@ -22,15 +22,20 @@ describe("published examples", () => {
 			}
 		},
 	);
-	it("uses an installable versioned archive in all quick starts", async () => {
+	it("uses the scoped package and matching version in all quick starts", async () => {
 		const version = await getPackageVersion();
-		const archive = `https://github.com/yochaiak/pinsha/releases/download/v${version}/pinsha-${version}.tgz`;
+		const archive = `https://github.com/yochaiak/pinsha/releases/download/v${version}/yochaiak-pinsha-${version}.tgz`;
 		for (const file of [
 			"README.md",
 			"docs/guide.md",
 			"site/index.html",
 			`docs/releases/v${version}.md`,
 		]) {
+			expect(await readFile(file, "utf8")).toContain(
+				`npm install -D "@yochaiak/pinsha@${version}"`,
+			);
+		}
+		for (const file of ["docs/guide.md", `docs/releases/v${version}.md`]) {
 			expect(await readFile(file, "utf8")).toContain(
 				`npm install -D ${archive}`,
 			);

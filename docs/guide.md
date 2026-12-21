@@ -4,14 +4,24 @@ Use `scan` to find moving references, `pin` to replace them, and `validate` to l
 
 ## Install
 
-Use Node.js 22.12 or newer. From the root of your project, install the versioned archive from [GitHub Releases](https://github.com/yochaiak/pinsha/releases/tag/v1.0.0).
+Use Node.js 22.12 or newer. From the root of your project, install [`@yochaiak/pinsha` from npm](https://www.npmjs.com/package/@yochaiak/pinsha). The executable is called `pinsha`.
+
+If you installed the original v1.0.0 GitHub archive, run `npm uninstall pinsha` before installing the scoped package. Both provide the same executable.
 
 ```sh
-npm install -D https://github.com/yochaiak/pinsha/releases/download/v1.0.0/pinsha-1.0.0.tgz
+npm install -D "@yochaiak/pinsha@1.0.1"
 npx pinsha --version
 ```
 
 Commit `package.json` and `package-lock.json` so teammates and CI install the same archive with `npm ci`. Scanning works offline after installation. Pinning uses Git by default and falls back to the GitHub.com API. Validation uses the API directly.
+
+### Install from GitHub
+
+[GitHub Releases](https://github.com/yochaiak/pinsha/releases/tag/v1.0.1) provides the same package and a SHA-256 checksum. If you prefer to install directly from GitHub, use the following command.
+
+```sh
+npm install -D https://github.com/yochaiak/pinsha/releases/download/v1.0.1/yochaiak-pinsha-1.0.1.tgz
+```
 
 ## First run
 

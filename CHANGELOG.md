@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 1.0.1 · 2026-12-21
+
+- Install the public npm package with `npm install -D @yochaiak/pinsha@1.0.1`. The executable remains `pinsha`. All scanning, pinning and validation behavior is unchanged.
+- Test the scoped package outside the checkout and verify the scoped archive name during publication. [Release notes and checksum](https://github.com/yochaiak/pinsha/releases/tag/v1.0.1)
+
 ## 1.0.0 · 2026-12-21
 
 First tagged GitHub release. [Release notes and installation](https://github.com/yochaiak/pinsha/releases/tag/v1.0.0)

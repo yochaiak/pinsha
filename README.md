@@ -17,10 +17,10 @@ A tag like `@v7` can point to different code tomorrow. **Pinsha** finds floating
 
 ## Get started
 
-With **Node.js 22.12+**, install the versioned package from [GitHub Releases](https://github.com/yochaiak/pinsha/releases/tag/v1.0.0) in your project.
+With **Node.js 22.12+**, install [`@yochaiak/pinsha`](https://www.npmjs.com/package/@yochaiak/pinsha) in your project. It provides the `pinsha` command.
 
 ```sh
-npm install -D https://github.com/yochaiak/pinsha/releases/download/v1.0.0/pinsha-1.0.0.tgz
+npm install -D "@yochaiak/pinsha@1.0.1"
 npx pinsha scan
 npx pinsha pin --dry-run
 ```
