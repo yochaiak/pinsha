@@ -275,6 +275,11 @@ describe("GitHub ref lookup", () => {
 				"",
 			]),
 		).toEqual(new Map());
+		expect(await resolver.readDirectory("owner", "repo", "../invalid")).toEqual(
+			{
+				code: "api_error",
+			},
+		);
 		expect(await resolver.validateSha("owner", "repo", "123abcd")).toEqual({
 			code: "unresolved_ref",
 		});

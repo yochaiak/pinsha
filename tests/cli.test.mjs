@@ -285,6 +285,54 @@ test("preview, fix, strict scan, and validation agree on a subpath reference", (
 	run(["validate", "--strict-mode"], { ...offline, status: 4 });
 });
 
+test("target existence is opt-in, case-sensitive and separate from commit-only validation", (t) => {
+	const { run, write, read } = project(t);
+	const pinned = source.replace("@v1", `@${sha}`);
+	write(workflow, pinned);
+	const root = "b".repeat(40);
+	const setup = "c".repeat(40);
+	write(
+		"github.mjs",
+		`
+		globalThis.fetch = async (url) => {
+			const base = "https://api.github.com/repos/demo/tools/git/";
+			if (url === base + "commits/${sha}") {
+				return Response.json({ sha: "${sha}", tree: {sha: "${root}"} });
+			}
+			if (url === base + "trees/${root}") {
+				return Response.json({sha: "${root}", truncated:false, tree:[
+					{path:"Setup", type:"tree", mode:"040000", sha:"${setup}"},
+				]});
+			}
+			if (url === base + "trees/${setup}") {
+				return Response.json({sha: "${setup}", truncated:false, tree:[
+					{path:"action.yaml", type:"blob", mode:"100644", sha:"${sha}"},
+				]});
+			}
+			return Response.json({}, {status:404});
+		};
+	`,
+	);
+	const offline = { offlineAPI: true };
+	const args = ["validate", "--strict-mode"];
+	const ordinary = run(args, offline);
+	assert.match(ordinary.stdout, /^Verified 1/);
+	assert.equal(ordinary.stderr, "");
+	const missing = run([...args, "--check-targets"], { ...offline, status: 4 });
+	assert.match(missing.stdout, /Commit and target existence.*Unverified 1/);
+	assert.match(
+		missing.stderr,
+		/setup\/action\.yml or setup\/action\.yaml.*\[unresolved_ref\]/,
+	);
+	assert.equal(read(workflow), pinned);
+
+	write(workflow, pinned.replace("tools/setup", "tools/Setup"));
+	write("pinsha.yml", "checkTargets: true\n");
+	const found = run([...args, "--verbose", "-c", "pinsha.yml"], offline);
+	assert.match(found.stdout, /Commit and target existence.*Verified 1/);
+	assert.match(found.stderr, /Found Setup\/action\.yaml/);
+});
+
 test("pin and validate explain API failures on stderr without exposing request data", (t) => {
 	const { run, write, read } = project(t);
 	const env = { GITHUB_TOKEN: "private-test-token" };

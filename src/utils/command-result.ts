@@ -49,6 +49,7 @@ export interface ValidateCommandResult extends CommandResult {
 				action: string;
 				line: number;
 				issue: "unpinned" | "invalid";
+				target?: string;
 			}
 		>;
 	};

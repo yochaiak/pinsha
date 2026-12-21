@@ -3,7 +3,7 @@ import { IRBuilder } from "../ast/ir-builder.js";
 import type { ActionRef, ResolutionMap } from "../ast/types.js";
 import { applyEdits, PinPlanVisitor } from "../ast/visitor.js";
 import { Resolver } from "../resolvers/resolver-interface.js";
-import type { GitHubAction, LookupResult, PinResult } from "../types/index.js";
+import type { GitHubAction, PinResult } from "../types/index.js";
 import { filterActions } from "../utils/action-filter.js";
 import { getResolutionKey } from "../utils/action-key.js";
 import { mapLimit } from "../utils/concurrency.js";
@@ -144,15 +144,6 @@ export class ActionPinner {
 			},
 		);
 		return resolutions;
-	}
-
-	async validatePinnedAction(action: GitHubAction): Promise<LookupResult> {
-		if (!action.sha) return { code: "unresolved_ref" };
-		return this.resolver.validateSha(
-			action.owner,
-			getBaseRepo(action.repo),
-			action.sha,
-		);
 	}
 
 	destroy(): void {

@@ -109,6 +109,7 @@ export interface PinResult {
 
 export interface ConfigOptions {
 	workflowsPath?: string;
+	checkTargets?: boolean;
 	githubToken?: string | undefined;
 	excludeActions?: Array<string>;
 	includeOnlyActions?: Array<string>;

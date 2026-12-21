@@ -8,6 +8,7 @@ import { getEnvOptions, mergeOptions } from "../utils/options.js";
 const configSchema = z
 	.strictObject({
 		workflowsPath: z.string().min(1),
+		checkTargets: z.boolean(),
 		githubAnnotations: z.boolean(),
 		githubToken: z.string(),
 		excludeActions: z.array(z.string()),

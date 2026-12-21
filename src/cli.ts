@@ -134,6 +134,10 @@ Examples:
 			await pinCommand(options);
 		});
 	workflows("validate", "Check full commit SHAs against the GitHub API")
+		.option(
+			"--check-targets",
+			"Also check that the action manifest or reusable workflow file exists",
+		)
 		.option("--strict-mode", "Fail on unpinned or unverifiable references")
 		.action(async (_, cmd) => {
 			const options = await optionsFor(cmd);
