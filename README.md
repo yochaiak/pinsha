@@ -17,15 +17,15 @@ A tag like `@v7` can point to different code tomorrow. **Pinsha** finds floating
 
 ## Get started
 
-With **Node.js 22.12+**, install the [verified GitHub release archive](https://github.com/yochaiak/pinsha/releases/tag/v1.9.0) in your project. It provides the `pinsha` command.
+With **Node.js 22.12+**, install the [verified GitHub release archive](https://github.com/yochaiak/pinsha/releases/tag/v1.10.0) in your project. It provides the `pinsha` command.
 
 ```sh
-npm install -D https://github.com/yochaiak/pinsha/releases/download/v1.9.0/yochaiak-pinsha-1.9.0.tgz
+npm install -D https://github.com/yochaiak/pinsha/releases/download/v1.10.0/yochaiak-pinsha-1.10.0.tgz
 npx pinsha scan
 npx pinsha pin --dry-run
 ```
 
-If the same release is available on npm, you can use `npm install -D "@yochaiak/pinsha@1.9.0"`. [Check npm availability](https://www.npmjs.com/package/@yochaiak/pinsha?activeTab=versions)
+If the same release is available on npm, you can use `npm install -D "@yochaiak/pinsha@1.10.0"`. [Check npm availability](https://www.npmjs.com/package/@yochaiak/pinsha?activeTab=versions)
 
 Review the proposed commits. When you're ready to edit the files, run the following commands and check the final diff before committing. A tag can move between runs.
 
@@ -70,6 +70,7 @@ npx pinsha scan -o json > actions.json
 npx pinsha scan -o markdown -f reports/actions.md
 npx pinsha scan -w .github/actions
 npx pinsha scan --file .github/workflows/ci.yml --file tools/setup/action.yml
+npx pinsha scan --changed-from HEAD --strict-mode
 npx pinsha scan --repository --trace-local --strict-mode
 npx pinsha pin --repository --patch > pinsha.patch
 npx pinsha validate --repository --trace-local --check-targets --strict-mode

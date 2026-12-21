@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 1.10.0 · 2026-12-21
+
+- Select workflows and action manifests changed from a local Git base with `--changed-from` on `scan`, `pin`, `update` and `validate`.
+- Treat a valid empty change selection as a successful no-op in strict checks and previews.
+
+[Release notes](https://github.com/yochaiak/pinsha/releases/tag/v1.10.0)
+
 ## 1.9.0 · 2026-12-21
 
 - Save a versioned JSON review report from the same run that produces a pin patch or dry run.
