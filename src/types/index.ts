@@ -157,6 +157,7 @@ export interface CLIOptions extends ConfigOptions {
 	baseline?: string;
 	repository?: boolean;
 	manifests?: string[];
+	files?: string[];
 	config?: string;
 	patch?: boolean;
 }
