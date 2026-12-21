@@ -364,7 +364,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: yochaiak/pinsha@158448e0be172716065c650ab50e27c52f0cb3ff # action/v1.10.0
+      - uses: yochaiak/pinsha@1146a4766c0c1f8bdd886b1a46ec365d1d71af99 # action/v1.10.0
 ```
 
 The default `workflows-path` is `.github/workflows`. Set it to another directory relative to the checkout to scan that directory. The `strict-mode` and `github-annotations` inputs default to `true`. Set `strict-mode: "false"` to report findings without failing the check. GitHub-hosted Linux, macOS and Windows runners are covered by the action's smoke tests.
@@ -467,7 +467,7 @@ jobs:
         with:
           path: candidate
           persist-credentials: false
-      - uses: yochaiak/pinsha@158448e0be172716065c650ab50e27c52f0cb3ff # action/v1.10.0
+      - uses: yochaiak/pinsha@1146a4766c0c1f8bdd886b1a46ec365d1d71af99 # action/v1.10.0
         with:
           workspace-path: candidate
           baseline-workspace: trusted
