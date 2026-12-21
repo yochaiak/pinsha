@@ -16,11 +16,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          path: source
           sparse-checkout: fixtures/non-node
           sparse-checkout-cone-mode: false
       - name: Check the fixture checkout
-        run: test ! -e source/package.json
+        run: test ! -e package.json
       - uses: yochaiak/pinsha@9395d0c4358843353148870f76fdcf2a00bb4189 # release candidate
         with:
-          workflows-path: source/fixtures/non-node/workflows
+          workflows-path: fixtures/non-node/workflows
