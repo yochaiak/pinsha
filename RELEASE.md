@@ -23,7 +23,9 @@ Watch [Release](https://github.com/yochaiak/pinsha/actions/workflows/release.yml
 
 ## Publish the same archive to npm
 
-Select the existing version tag when dispatching **Release**. Enable the npm input only when publication is intended. The workflow verifies the checksum, package name and version. The npm job needs publishing access through the repository's npm authentication or [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/).
+Select the existing version tag when dispatching **Release**. Enable the npm input when the archive is ready for publication. The workflow verifies the checksum, package name and version and publishes through [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/).
+
+The trusted publisher on npm is bound to `yochaiak/pinsha`, `release.yml` and the GitHub `npm` environment, which accepts version tags. It permits direct npm publication. GitHub supplies the identity and npm generates provenance for the public release.
 
 ```sh
 gh workflow run release.yml --ref "v$version" -f npm=true

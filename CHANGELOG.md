@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 1.1.0 · 2026-12-21
+
+- Run strict scans through a scan-only GitHub Action with no project dependencies.
+- Display findings at their source locations with `scan --github-annotations`.
+- Compare a scan with an explicit trusted JSON baseline and fail on new unpinned references.
+- Follow the new CI guide for reusable workflows, GitHub lockfiles and Dependabot.
+
+[Release notes](https://github.com/yochaiak/pinsha/releases/tag/v1.1.0)
+
 ## 1.0.1 · 2026-12-21
 
 - Install the public npm package with `npm install -D @yochaiak/pinsha@1.0.1`. The executable remains `pinsha`. All scanning, pinning and validation behavior is unchanged.
