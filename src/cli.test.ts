@@ -58,6 +58,31 @@ describe("command dispatch", () => {
 			}),
 		);
 	});
+	it("dispatches repository scans with all selected manifests and a baseline", async () => {
+		await run(
+			"scan",
+			"--repository",
+			"--manifest",
+			"tools/setup/action.yml",
+			"--manifest",
+			"tools/build/action.yaml",
+			"--baseline",
+			"base.json",
+		);
+		expect(scanCommand).toHaveBeenCalledWith(
+			expect.objectContaining({
+				repository: true,
+				manifests: ["tools/setup/action.yml", "tools/build/action.yaml"],
+				baseline: "base.json",
+			}),
+		);
+		await expect(run("scan", "--manifest", "action.yml")).rejects.toThrow(
+			/requires scan --repository/,
+		);
+		await expect(
+			run("scan", "--repository", "-w", "workflows"),
+		).rejects.toThrow(/either --repository/);
+	});
 	it("supports filters on validate", async () => {
 		await run(
 			"validate",

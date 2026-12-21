@@ -68,7 +68,7 @@ export class ScanCommand {
 				timestamp: new Date().toISOString(),
 				...totals,
 				results,
-				summary: getMetrics({ ...totals, results }),
+				summary: getMetrics({ ...totals, results }, this.options.repository),
 			};
 			result.data = { ...totals, pinCoverage: report.summary.pinCoverage };
 			result.warnings = report.summary.recommendations;

@@ -407,6 +407,100 @@ test("failed and partially successful pin operations have distinct exit codes", 
 	);
 });
 
+test("repository scans check discovered and explicit manifests once with strict mode and baselines", (t) => {
+	const { run, write, read } = project(t);
+	const manifest =
+		"runs:\n  using: composite\n  steps:\n    - uses: demo/tools@v1\n";
+	const pinned = manifest.replace("@v1", `@${sha}`);
+	const nested = ".github/actions/example/action.yaml";
+	const custom = "additional tools/helper/action.yml";
+	write(workflow, source.replace("@v1", `@${sha}`));
+	write("action.yml", pinned);
+	write(nested, manifest);
+	write(custom, pinned);
+	write(".github/actions/example/metadata.yml", "invalid: [");
+	write("config.yml", "invalid: [");
+	const normal = ["scan", "--strict-mode", "-o", "json"];
+	assert.equal(JSON.parse(run(normal).stdout).report.totalFiles, 1);
+	const selection = [
+		...normal,
+		"--repository",
+		"--manifest",
+		custom,
+		"--manifest",
+		"./action.yml",
+		"--manifest",
+		nested,
+	];
+	const { stdout, stderr } = run([...selection, "--github-annotations"], {
+		status: 4,
+	});
+	const { report } = JSON.parse(stdout);
+	assert.deepEqual(
+		report.results.map(({ file }) => file),
+		[nested, workflow, "action.yml", custom],
+	);
+	assert.equal(report.totalUnpinned, 1);
+	assert.equal(report.results[0].actions[0].line, 4);
+	assert.match(
+		stderr,
+		/::error file=\.github\/actions\/example\/action.yaml,line=4,/,
+	);
+	write("base.json", stdout);
+	const compare = [...selection, "--baseline", "base.json"];
+	assert.deepEqual(JSON.parse(run(compare).stdout).report.baseline, {
+		new: 0,
+		existing: 1,
+		resolved: 0,
+	});
+	write(custom, manifest);
+	assert.deepEqual(
+		JSON.parse(run(compare, { status: 4 }).stdout).report.baseline,
+		{ new: 1, existing: 1, resolved: 0 },
+	);
+
+	write(".pinsha.yml", `ignoreFiles: ["${custom}", ".github/actions/**"]\n`);
+	assert.equal(
+		JSON.parse(run([...selection, "-c", ".pinsha.yml"]).stdout).report
+			.totalFiles,
+		2,
+	);
+	assert.match(
+		run([...selection, "-f", nested], { status: 1 }).stderr,
+		/Cannot overwrite/,
+	);
+	assert.equal(read(nested), manifest);
+});
+
+test("repository discovery rejects missing or unsafe selections and incompatible CLI flags", (t) => {
+	const { run } = project(t);
+	for (const [args, reason] of [
+		[["scan", "--manifest", "action.yml"], /requires scan --repository/],
+		[["scan", "--repository", "-w", ".github/workflows"], /--workflows-path/],
+		[
+			["scan", "--repository", "--manifest", "missing/action.yml"],
+			/manifest not found/,
+		],
+		[
+			["scan", "--repository", "--manifest", "../action.yaml"],
+			/repository-relative/,
+		],
+		[["pin", "--repository"], /unknown option/],
+		[["validate", "--manifest", "action.yml"], /unknown option/],
+	]) {
+		const result = run(args, { status: 1 });
+		assert.equal(result.stdout, "");
+		assert.match(result.stderr, reason);
+	}
+	assert.match(
+		run(["scan", "--repository"], {
+			env: { PINSHA_WORKFLOWS_PATH: "other" },
+			status: 1,
+		}).stderr,
+		/workflowsPath/,
+	);
+});
+
 test("strict baseline checks use the trusted checkout even when a PR changes a stored report", (t) => {
 	const base = project(t);
 	const head = project(t);

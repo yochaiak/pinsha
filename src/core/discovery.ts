@@ -48,7 +48,7 @@ export class RepositoryDiscovery {
 		);
 	}
 
-	private async check(file: string, directory: boolean): Promise<void> {
+	private async check(file: string, directory: boolean): Promise<string> {
 		const full = path.join(this.root, file);
 		const stat = await fs.lstat(full);
 		if (stat.isSymbolicLink())
@@ -61,6 +61,7 @@ export class RepositoryDiscovery {
 		const target = path.relative(this.realRoot, await fs.realpath(full));
 		if (path.isAbsolute(target) || target.split(path.sep)[0] === "..")
 			throw new Error(`Path escapes the repository: ${file}`);
+		return target.split(path.sep).join("/") || ".";
 	}
 
 	private async exists(file: string, directory: boolean): Promise<boolean> {
@@ -70,7 +71,10 @@ export class RepositoryDiscovery {
 		try {
 			for (const part of file.split("/")) {
 				prefix = path.posix.join(prefix, part);
-				await this.check(prefix, directory || prefix !== file);
+				// A differently cased path can resolve on a developer's checkout
+				// and silently select the same file twice. Match Linux CI exactly.
+				if ((await this.check(prefix, directory || prefix !== file)) !== prefix)
+					return false;
 			}
 			return true;
 		} catch (error) {
@@ -98,7 +102,10 @@ export class RepositoryDiscovery {
 				if (entry.isDirectory()) {
 					if (
 						entry.name === "node_modules" ||
-						(entry.name.startsWith(".") && entry.name !== ".github")
+						entry.name.toLowerCase() === ".git" ||
+						(!manifests &&
+							entry.name.startsWith(".") &&
+							entry.name !== ".github")
 					)
 						continue;
 					await this.check(file, true);
@@ -114,8 +121,7 @@ export class RepositoryDiscovery {
 						: !/\.ya?ml$/i.test(entry.name)
 				)
 					continue;
-				await this.check(file, false);
-				files.add(repositoryPath(file));
+				files.add(repositoryPath(await this.check(file, false)));
 			}
 		};
 		await visit(root);

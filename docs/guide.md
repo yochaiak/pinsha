@@ -193,6 +193,23 @@ excludeActions: []
 
 Command-line flags take precedence over environment variables, then file settings, then defaults. Arrays replace earlier values. `--include-only-actions` and `--exclude-actions` match case-insensitive `owner/repo` names, including subpath actions. Quote `*` wildcards in the shell. Exclusions take precedence. `ignoreFiles` uses globs relative to the selected workflow directory.
 
+### Scan workflows and action manifests together
+
+Run from the repository root. The first command checks workflow YAML in `.github/workflows` and files named `action.yml` or `action.yaml` at the root and under `.github/actions`. The second adds two manifests stored elsewhere.
+
+```sh
+npx pinsha scan --repository --strict-mode
+npx pinsha scan --repository --manifest tools/setup/action.yml --manifest tools/test/action.yaml
+```
+
+Each selected path appears once in the report. A floating reference inside a composite action fails strict mode just like a floating workflow step. The standard directories are optional. Explicit manifest paths must exist inside the checkout. Use repository-relative paths with the exact spelling and case, without symlinks or `..`. Discovery skips `.git` and `node_modules` directories.
+
+With `--repository`, `ignoreFiles` also matches repository-relative paths such as `.github/actions/fixtures/**` and `tools/test/action.yaml`. Workflow-relative patterns still work. Use the same scope, manifests and filters for both scans when comparing with `--baseline`.
+
+Both discovery flags are exclusive to `scan`. Use `--manifest` with `--repository`. For a single directory, use `-w` on its own. Remove custom `workflowsPath` settings and `PINSHA_WORKFLOWS_PATH` overrides before using `--repository`.
+
+### Environment variables
+
 | Setting | Environment variable |
 | --- | --- |
 | `workflowsPath` | `PINSHA_WORKFLOWS_PATH` |

@@ -2,6 +2,7 @@ import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { RepositoryDiscovery } from "../core/discovery.js";
 import { ScanCommand, scanCommand } from "./scan.js";
 
 const SHA = "f".repeat(40);
@@ -31,6 +32,33 @@ describe("scan", () => {
 		process.exitCode = savedExitCode;
 		vi.restoreAllMocks();
 		await fs.rm(workflowsPath, { recursive: true, force: true });
+	});
+
+	it("checks repository inputs with the same filters and strict policy as workflows", async () => {
+		const files = vi
+			.spyOn(RepositoryDiscovery.prototype, "files")
+			.mockResolvedValue([file]);
+		const selection = {
+			repository: true,
+			strictMode: true,
+			manifests: ["tools/action.yml"],
+		};
+		const result = await new ScanCommand(selection).execute();
+		expect(files).toHaveBeenCalledWith(selection.manifests);
+		expect(result).toMatchObject({
+			exitCode: 4,
+			data: { totalPinned: 1, totalUnpinned: 1 },
+		});
+		expect(result.warnings[0]).toContain("pin --dry-run -w");
+		const filtered = await new ScanCommand({
+			...selection,
+			excludeActions: ["other/*"],
+		}).execute();
+		expect(filtered).toMatchObject({
+			exitCode: 0,
+			data: { totalPinned: 1, totalUnpinned: 0 },
+		});
+		expect(filtered.warnings[0]).toContain("validate -w");
 	});
 
 	it("keeps stdout parseable in verbose mode and reports exact coverage", async () => {
