@@ -211,6 +211,55 @@ test("invalid options, config, and workflow syntax fail with useful diagnostics"
 	assert.ok(JSON.parse(read(file)).report.results[0].parseErrors.length);
 });
 
+test("version comments preserve user notes and distinguish annotated tags from version-shaped branches", (t) => {
+	const { run, read, write } = project(t);
+	const tagObject = "b".repeat(40);
+	write(
+		"github.mjs",
+		`
+		globalThis.fetch = async (url) => {
+			const endpoint = decodeURIComponent(String(url));
+			const base = "https://api.github.com/repos/demo/tools/git/";
+			if (endpoint === base + "ref/tags/v1.2.3") {
+				return Response.json({ref: "refs/tags/v1.2.3", object: {type: "tag", sha: "${tagObject}"}});
+			}
+			if (endpoint === base + "tags/${tagObject}") {
+				return Response.json({object: {type: "commit", sha: "${sha}"}});
+			}
+			if (endpoint === base + "ref/heads/v4.5.6") {
+				return Response.json({ref: "refs/heads/v4.5.6", object: {type: "commit", sha: "${sha}"}});
+			}
+			return Response.json({message: "Not found"}, {status: 404});
+		};
+	`,
+	);
+	const file = `\uFEFFjobs:
+  build:
+    steps:
+      - uses: "demo/tools/setup@v1.2.3"
+      - uses: demo/tools@v1.2.3 # keep this
+      - uses: demo/tools@v4.5.6
+`.replaceAll("\n", "\r\n");
+	write(workflow, file);
+	const args = ["pin", "--no-git-resolver", "--annotate-version"];
+	const offline = { offlineAPI: true };
+	const preview = run([...args, "--dry-run"], offline);
+	assert.ok(preview.stdout.includes(`demo/tools/setup@${sha} # v1.2.3`));
+	assert.match(preview.stderr, /Skipped version comment.*Existing comment/);
+	assert.match(preview.stderr, /Skipped version comment.*branch/);
+	assert.equal(read(workflow), file);
+
+	write("pinsha.yml", "annotateVersion: true\n");
+	run(["fix", "--no-git-resolver", "-c", "pinsha.yml"], offline);
+	const expected = file
+		.replace('@v1.2.3"', `@${sha}" # v1.2.3`)
+		.replace(/@v[0-9.]+/g, `@${sha}`);
+	assert.equal(read(workflow), expected);
+	const repeated = run(args, offline);
+	assert.equal(repeated.stderr, "");
+	assert.equal(read(workflow), expected);
+});
+
 test("preview, fix, strict scan, and validation agree on a subpath reference", (t) => {
 	const { run, read, write } = project(t);
 	const offline = { offlineAPI: true };

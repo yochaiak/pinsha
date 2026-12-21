@@ -12,6 +12,7 @@ import { getBaseRepo, getRepoKey } from "../utils/repo-utils.js";
 import { toGitHubAction } from "./scanner.js";
 
 interface PinnerOptions extends GitResolverOptions {
+	annotateVersion?: boolean;
 	maxConcurrency?: number;
 	useGitResolverFirst?: boolean;
 	excludeActions?: string[];
@@ -56,6 +57,7 @@ export class ActionPinner {
 
 		const resolutions = await this.buildResolutions(actions);
 		const plan = new PinPlanVisitor({
+			annotateVersion: this.options.annotateVersion ?? false,
 			filePath,
 			content: fileContent,
 			eol: cached.eol,
@@ -88,6 +90,7 @@ export class ActionPinner {
 				pinnedBy: "sha",
 				sha: action.sha,
 				originalVersion: action.ref || action.version || "",
+				...(action.versionComment && { versionComment: action.versionComment }),
 			})),
 			actionsSkipped: plan.skipped.map(({ action, reason }) => ({
 				action: toGitHubAction(action),

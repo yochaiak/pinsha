@@ -204,6 +204,7 @@ export class IRBuilder {
 					nodeRange: range,
 					valueRange: range,
 					style: styles[scalar.type ?? "PLAIN"],
+					...(map.flow && { inFlow: true }),
 					eol: cached.eol,
 					isAlias: isAliasRef,
 					...(aliasTargetPath && { aliasTargetPath }),

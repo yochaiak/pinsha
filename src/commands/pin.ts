@@ -66,11 +66,22 @@ export class PinCommand {
 				data.skipped += edits.actionsSkipped.length;
 				data.failed += edits.actionsFailed.length;
 
-				for (const { uses, sha, line } of edits.actionsPinned) {
+				for (const { uses, sha, line, versionComment } of edits.actionsPinned) {
 					data.details.push({ file, action: uses, status: "pinned", sha });
 					if (this.options.dryRun || this.options.verbose) {
 						const updated = uses.replace(/@.*/, `@${sha}`);
-						console.log(inlineText(`${file}:${line}  ${uses} → ${updated}`));
+						const suffix =
+							versionComment && "tag" in versionComment
+								? ` # ${versionComment.tag}`
+								: "";
+						console.log(
+							inlineText(`${file}:${line}  ${uses} → ${updated}${suffix}`),
+						);
+					}
+					if (versionComment && "skipped" in versionComment) {
+						this.logger.warn(
+							`${file}:${line}  Skipped version comment for ${uses}: ${versionComment.skipped}`,
+						);
 					}
 				}
 				for (const { action, reason } of edits.actionsSkipped) {

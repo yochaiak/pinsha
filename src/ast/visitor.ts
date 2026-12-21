@@ -1,9 +1,14 @@
 import { describeFailure } from "../resolvers/lookup-failure.js";
-import type { LookupFailure, PinResult } from "../types/index.js";
+import type {
+	LookupFailure,
+	PinResult,
+	VersionComment,
+} from "../types/index.js";
 import { getResolutionKey } from "../utils/action-key.js";
 import { classifyRef } from "../utils/ref-classifier.js";
 import { EditPlanner } from "./edit-planner.js";
 import type { ActionRef, VisitorContext } from "./types.js";
+import { planVersionComment } from "./version-comment.js";
 
 export abstract class IRVisitor<T = void> {
 	constructor(protected context: VisitorContext) {}
@@ -72,7 +77,7 @@ export interface PinPlan {
 	};
 	skipped: Array<{ action: ActionRef; reason: SkipReason }>;
 	failed: Array<Partial<LookupFailure> & { action: ActionRef; error: string }>;
-	pinned: Array<ActionRef & { sha: string }>;
+	pinned: Array<ActionRef & { sha: string; versionComment?: VersionComment }>;
 }
 
 export class PinPlanVisitor extends IRVisitor<PinPlan> {
@@ -180,13 +185,24 @@ export class PinPlanVisitor extends IRVisitor<PinPlan> {
 			return;
 		}
 		const end = valueRange.start + literal.length;
+		const versionComment = this.context.annotateVersion
+			? planVersionComment(action, ref, resolution.kind, this.context.content)
+			: undefined;
+		// Include the closing quote in the same edit so the comment stays outside.
+		const tag = versionComment && "tag" in versionComment && versionComment.tag;
 		this.plan.editPlanner.addEdit({
-			range: { start: end - ref.length, end },
-			replacement: sha,
+			range: { start: end - ref.length, end: tag ? valueRange.end : end },
+			replacement: tag
+				? `${sha}${this.context.content.slice(end, valueRange.end)} # ${tag}`
+				: sha,
 			docIndex,
 		});
 		this.plan.statistics.planned++;
-		this.plan.pinned.push({ ...action, sha });
+		this.plan.pinned.push({
+			...action,
+			sha,
+			...(versionComment && { versionComment }),
+		});
 	}
 
 	end(): PinPlan {

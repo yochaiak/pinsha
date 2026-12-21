@@ -114,6 +114,10 @@ Examples:
 	workflows("pin", "Resolve tags and branches to full commit SHAs in place")
 		.alias("fix")
 		.option("-d, --dry-run", "Show planned edits without writing workflows")
+		.option(
+			"--annotate-version",
+			"Append a version comment when pinning a verified exact SemVer tag",
+		)
 		.action(async (_, cmd) => {
 			const options = await optionsFor(cmd);
 			const { pinCommand } = await import("./commands/pin.js");

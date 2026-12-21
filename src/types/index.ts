@@ -25,9 +25,12 @@ export interface GitHubAction {
 	isDynamic?: boolean;
 }
 
+export type VersionComment = { tag: string } | { skipped: string };
+
 export interface PinnedAction extends GitHubAction {
 	sha: string;
 	originalVersion: string;
+	versionComment?: VersionComment;
 }
 
 // Keep parser positions available to CLI reporters without adding fields to JSON.
@@ -113,6 +116,7 @@ export interface ConfigOptions {
 	githubAnnotations?: boolean;
 	outputFile?: string;
 	dryRun?: boolean;
+	annotateVersion?: boolean;
 	verbose?: boolean;
 	ignoreFiles?: Array<string>;
 	strictMode?: boolean;

@@ -22,6 +22,7 @@ export interface YamlScalarBinding {
 	nodeRange: SourceSlice; // scalar or alias, including quotes
 	valueRange: SourceSlice; // source span, excluding trailing comments
 	style: ScalarStyle;
+	inFlow?: boolean;
 	isAlias: boolean;
 	anchorName?: string; // if defined at source
 	sharedOutsideUses?: boolean;
@@ -61,6 +62,7 @@ export interface ActionRef {
 }
 
 export interface VisitorContext {
+	annotateVersion?: boolean;
 	filePath: string;
 	content: string;
 	eol: "\n" | "\r\n";
