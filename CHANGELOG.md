@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 1.2.0 · 2026-12-21
+
+- Save and apply a Git patch containing the exact reviewed pins with `pin --patch`.
+- Keep verified release tags visible in comments with `pin --annotate-version`.
+- Get specific explanations for lookup failures, including authentication, rate limits and missing or inaccessible refs.
+
+[Release notes](https://github.com/yochaiak/pinsha/releases/tag/v1.2.0)
+
 ## 1.1.0 · 2026-12-21
 
 - Run strict scans through a scan-only GitHub Action with no project dependencies.

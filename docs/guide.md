@@ -9,7 +9,7 @@ Use Node.js 22.12 or newer. From the root of your project, install [`@yochaiak/p
 If you installed the original v1.0.0 GitHub archive, run `npm uninstall pinsha` before installing the scoped package. Both provide the same executable.
 
 ```sh
-npm install -D "@yochaiak/pinsha@1.1.0"
+npm install -D "@yochaiak/pinsha@1.2.0"
 npx pinsha --version
 ```
 
@@ -17,10 +17,10 @@ Commit `package.json` and `package-lock.json` so teammates and CI install the sa
 
 ### Install from GitHub
 
-[GitHub Releases](https://github.com/yochaiak/pinsha/releases/tag/v1.1.0) provides the same package and a SHA-256 checksum. If you prefer to install directly from GitHub, use the following command.
+[GitHub Releases](https://github.com/yochaiak/pinsha/releases/tag/v1.2.0) provides the same package and a SHA-256 checksum. If you prefer to install directly from GitHub, use the following command.
 
 ```sh
-npm install -D https://github.com/yochaiak/pinsha/releases/download/v1.1.0/yochaiak-pinsha-1.1.0.tgz
+npm install -D https://github.com/yochaiak/pinsha/releases/download/v1.2.0/yochaiak-pinsha-1.2.0.tgz
 ```
 
 ## First run
@@ -73,6 +73,34 @@ Pinsha groups lookups by repository, reuses results for repeated references and 
 
 A parse failure stops the command before edits begin. Each changed file is checked again before replacement. Other errors can leave some successful edits in place. Always check the exit code and diff.
 
+### Apply exactly what you reviewed
+
+From the project root, save a Git patch to preview a set of pins. The command writes the patch to stdout and sends diagnostics to stderr. It leaves workflow files untouched. An empty patch with exit code 0 means there are no edits to apply.
+
+```sh
+npx pinsha pin --patch > pinsha.patch
+```
+
+Review the patch and the resolved commits. For a nonempty patch, use the following commands to check and apply it without contacting GitHub, then verify the workflow references.
+
+```sh
+git apply --check pinsha.patch
+git apply pinsha.patch
+npx pinsha scan --strict-mode
+```
+
+The patch contains the SHA you reviewed even if the upstream tag has moved. If the workflow context changed and Git rejects the patch, create a new preview and review it again. Unresolved or unsafe edits withhold the whole patch. Review surrounding lines before sharing a patch because they can contain private information.
+
+### Keep release version comments
+
+Add `--annotate-version` to keep the verified release tag beside the resolved commit. It works with direct pinning, dry runs and patches.
+
+```sh
+npx pinsha pin --annotate-version --patch > pinsha.patch
+```
+
+A verified exact SemVer tag such as `v7.0.1` can become a same-line comment. Existing comments are preserved. Branches, moving major tags such as `v7` and YAML values where a comment cannot be safely placed still pin when resolvable. Pinsha explains skipped comments on stderr. [How Dependabot handles version comments](https://docs.github.com/en/code-security/reference/supply-chain-security/supported-ecosystems-and-repositories#github-actions)
+
 ## Validate
 
 `validate` checks full SHAs against GitHub.com. Each distinct repository and SHA pair is checked once per run. Unpinned or unverifiable references are reported. Add `--strict-mode` to fail the command for either condition.
@@ -82,6 +110,18 @@ npx pinsha validate --strict-mode --max-concurrency 3
 ```
 
 An unavailable API, exhausted rate limit or insufficient access can produce an unverified result. This lookup establishes that GitHub returns the commit in that repository context. It cannot establish branch ancestry, author trust, the existence of an action at a subpath or the safety of its code.
+
+Pin and validate can show these lookup codes in their diagnostics. They keep the same exit codes.
+
+| Diagnostic | What to check |
+| --- | --- |
+| `unresolved_ref` | Review the ref spelling, case and supported forms. Use an explicit full commit SHA for abbreviated IDs. |
+| `not_found_or_inaccessible` | Check repository and ref spelling and whether your token can read the source repository. GitHub can use the same response for both cases. |
+| `authentication_failed` | Check that the process has a valid `GITHUB_TOKEN` or `PINSHA_GITHUB_TOKEN`. |
+| `access_denied` | Check repository access, organization SSO authorization and token permissions. |
+| `rate_limited` | Use the suggested retry time if shown, lower concurrency or use a read token with a higher limit. |
+| `network_error` | Check network access and retry. Keep TLS and SSH verification enabled. |
+| `api_error` | Check GitHub's status and retry if the API error is transient. |
 
 ## Reference rules
 
@@ -242,7 +282,7 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - name: Install Pinsha
-        run: npm --prefix "$RUNNER_TEMP/pinsha-tool" install --ignore-scripts --no-audit "@yochaiak/pinsha@1.1.0"
+        run: npm --prefix "$RUNNER_TEMP/pinsha-tool" install --ignore-scripts --no-audit "@yochaiak/pinsha@1.2.0"
       - name: Read the trusted baseline
         working-directory: base
         run: |
@@ -309,7 +349,7 @@ An inline version comment, such as `# v7.0.1` in the example above, keeps the in
 | --- | --- |
 | `0` | Completed. Inspect the report for findings when strict mode is off. |
 | `1` | Invalid input, configuration, YAML, baseline or another command error. Strict and baseline checks also fail if no files match. |
-| `2` | Pinning failed without any successful edits. |
+| `2` | Pinning failed without any successful edits, or patch export withheld an incomplete set of edits. |
 | `3` | Pinning had both successful and failed edits. Inspect the diff. |
 | `4` | Strict mode found an unpinned reference or validation could not verify a commit. With a scan baseline, only new findings trigger this exit. |
 
