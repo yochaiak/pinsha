@@ -1,4 +1,7 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setupCLI } from "./cli.js";
 import { initCommand } from "./commands/init.js";
 import { pinCommand } from "./commands/pin.js";
@@ -18,7 +21,11 @@ async function run(...args: string[]) {
 }
 
 describe("command dispatch", () => {
-	beforeEach(() => vi.clearAllMocks());
+	beforeEach(() => {
+		vi.clearAllMocks();
+		vi.stubEnv("PINSHA_WORKFLOWS_PATH", undefined);
+	});
+	afterEach(() => vi.unstubAllEnvs());
 	it("passes through explicitly supplied global options on either side of fix", async () => {
 		await run(
 			"--max-concurrency",
@@ -138,5 +145,125 @@ describe("command dispatch", () => {
 		expect(pinCommand).toHaveBeenCalledWith(
 			expect.objectContaining({ patch: true }),
 		);
+	});
+
+	describe("workflow scope", () => {
+		const from = "a".repeat(40);
+		const selectors = ["org/tool", "--from", from, "--to", "v1.2.3"];
+		const selection = [
+			"--repository",
+			"--manifest",
+			"tools/first/action.yml",
+			"--manifest",
+			"tools/second/action.yaml",
+		];
+		const scope = {
+			repository: true,
+			manifests: ["tools/first/action.yml", "tools/second/action.yaml"],
+		};
+
+		it("keeps the update repository separate from the chosen files", async () => {
+			await run("update", ...selection, ...selectors);
+			expect(updateCommand).toHaveBeenCalledExactlyOnceWith(
+				{ repository: "org/tool", from, to: "v1.2.3" },
+				expect.objectContaining(scope),
+			);
+			await run("fix", "--patch", ...selection);
+			expect(pinCommand).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({ ...scope, patch: true }),
+			);
+		});
+
+		it("exposes local tracing for scan and validate only", async () => {
+			const cli = await setupCLI();
+			expect(
+				cli.commands
+					.filter((cmd) =>
+						cmd.options.some((opt) => opt.long === "--trace-local"),
+					)
+					.map((cmd) => cmd.name()),
+			).toEqual(["scan", "validate"]);
+			await run("validate", "--check-targets", "--trace-local", ...selection);
+			expect(validateCommand).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({
+					...scope,
+					checkTargets: true,
+					traceLocal: true,
+				}),
+			);
+		});
+
+		it("keeps the original default and single-directory behavior", async () => {
+			await run("pin");
+			await run("update", ...selectors, "-w", "custom");
+			await run("validate");
+			const pin = vi.mocked(pinCommand).mock.calls[0]?.[0];
+			const update = vi.mocked(updateCommand).mock.calls[0]?.[1];
+			const validate = vi.mocked(validateCommand).mock.calls[0]?.[0];
+			expect(pin?.workflowsPath).toBe(".github/workflows");
+			expect(update?.workflowsPath).toBe("custom");
+			expect(validate?.workflowsPath).toBe(".github/workflows");
+			for (const options of [pin, update, validate]) {
+				expect(options).not.toHaveProperty("repository");
+				expect(options).not.toHaveProperty("manifests");
+				expect(options).not.toHaveProperty("traceLocal");
+			}
+		});
+
+		it.each(["pin", "update", "validate"])(
+			"rejects incompatible scopes for %s before dispatch",
+			async (name) => {
+				const args = name === "update" ? [name, ...selectors] : [name];
+				await expect(run(...args, "--manifest", "action.yml")).rejects.toThrow(
+					`requires ${name} --repository`,
+				);
+				await expect(
+					run(...args, "--repository", "-w", ".github/workflows"),
+				).rejects.toThrow("either --repository");
+				vi.stubEnv("PINSHA_WORKFLOWS_PATH", "custom");
+				await expect(run(...args, "--repository")).rejects.toThrow(
+					"custom workflowsPath",
+				);
+				expect(pinCommand).not.toHaveBeenCalled();
+				expect(updateCommand).not.toHaveBeenCalled();
+				expect(validateCommand).not.toHaveBeenCalled();
+			},
+		);
+
+		it("applies configured tracing to scan without expanding edits or online validation", async () => {
+			const directory = await mkdtemp(join(tmpdir(), "pinsha scope "));
+			const config = join(directory, "policy.yml");
+			try {
+				await writeFile(config, "traceLocal: true\n");
+				const args = ["-c", config, ...selection];
+				await run("scan", ...args);
+				await run("pin", ...args);
+				await run("update", ...selectors, ...args);
+				await run("validate", ...args);
+				await run("validate", ...args, "--trace-local");
+				expect(vi.mocked(scanCommand).mock.calls[0]?.[0].traceLocal).toBe(true);
+				expect(vi.mocked(pinCommand).mock.calls[0]?.[0].traceLocal).toBe(false);
+				expect(vi.mocked(updateCommand).mock.calls[0]?.[1].traceLocal).toBe(
+					false,
+				);
+				expect(
+					vi
+						.mocked(validateCommand)
+						.mock.calls.map(([options]) => options.traceLocal),
+				).toEqual([false, true]);
+				await writeFile(config, "workflowsPath: other\n");
+				await expect(run("pin", ...args)).rejects.toThrow(
+					"custom workflowsPath",
+				);
+				await expect(run("update", ...selectors, ...args)).rejects.toThrow(
+					"custom workflowsPath",
+				);
+				await expect(run("validate", ...args)).rejects.toThrow(
+					"custom workflowsPath",
+				);
+			} finally {
+				await rm(directory, { recursive: true, force: true });
+			}
+		});
 	});
 });
