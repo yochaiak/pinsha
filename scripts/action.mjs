@@ -2,17 +2,18 @@ import { constants } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
 import { isAbsolute, join, normalize, relative, sep } from "node:path";
 import { ScanCommand } from "../src/commands/scan.ts";
+import { scanInputs } from "../src/commands/workflows.ts";
 import { RepositoryDiscovery } from "../src/core/discovery.ts";
-import { WorkflowScanner } from "../src/core/scanner.ts";
 import { actionSummary } from "../src/reporters/action-summary.ts";
 import { ConsoleLogger } from "../src/utils/logger.ts";
 import { sanitizeError } from "../src/utils/sanitize.ts";
 
-function booleanInput(name) {
+function booleanInput(name, fallback = true) {
 	const value = process.env[`INPUT_${name.toUpperCase()}`]
 		?.trim()
 		.toLowerCase();
-	if (value === undefined || value === "true") return true;
+	if (value === undefined) return fallback;
+	if (value === "true") return true;
 	if (value === "false") return false;
 	throw new Error(`${name} must be true or false.`);
 }
@@ -32,6 +33,30 @@ function directoryInput(name, fallback) {
 	return normalize(path);
 }
 
+function scanScope() {
+	const repository = booleanInput("repository", false);
+	const customPath = process.env["INPUT_WORKFLOWS-PATH"];
+	if (repository && customPath)
+		throw new Error(
+			"Use either repository or workflows-path. Omit workflows-path for repository discovery.",
+		);
+	// Pass exact paths to RepositoryDiscovery. In particular, do not resolve
+	// parent components before its checkout-boundary checks.
+	const manifests = (process.env.INPUT_MANIFESTS ?? "")
+		.split(/\r?\n/)
+		.filter((line) => line.trim());
+	if (manifests.length && !repository)
+		throw new Error("The manifests input requires repository to be true.");
+	return {
+		workflowsPath: customPath
+			? directoryInput("workflows-path")
+			: ".github/workflows",
+		repository,
+		traceLocal: booleanInput("trace-local", false),
+		manifests,
+	};
+}
+
 function contains(parent, child) {
 	return parent === "." || parent === child || child.startsWith(`${parent}/`);
 }
@@ -40,10 +65,7 @@ function contains(parent, child) {
 // never include the runner's checkout prefix.
 async function scanCheckout(root, options) {
 	process.chdir(root);
-	const files = await new RepositoryDiscovery().workflowFiles(
-		options.workflowsPath,
-	);
-	return new WorkflowScanner(undefined, undefined, options).scanFiles(files);
+	return scanInputs(options, "checkout");
 }
 
 function outsideWorkspace(root, file) {
@@ -106,7 +128,7 @@ try {
 	// Keep the action read-only. Only declared inputs influence the scan,
 	// regardless of checkout configuration, CLI flags or PINSHA_* variables.
 	const options = {
-		workflowsPath: directoryInput("workflows-path", ".github/workflows"),
+		...scanScope(),
 		strictMode: booleanInput("strict-mode"),
 		githubAnnotations: booleanInput("github-annotations"),
 		maxConcurrency: 5,

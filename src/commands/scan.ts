@@ -12,11 +12,7 @@ import { ConsoleLogger, type Logger } from "../utils/logger.js";
 import { getMetrics } from "../utils/report-metrics.js";
 import { sanitizeError } from "../utils/sanitize.js";
 import { getPackageVersion } from "../utils/version.js";
-import {
-	checkParseErrors,
-	scanRepository,
-	scanWorkflows,
-} from "./workflows.js";
+import { checkParseErrors, scanInputs } from "./workflows.js";
 
 export class ScanCommand {
 	constructor(
@@ -41,16 +37,6 @@ export class ScanCommand {
 		}
 	}
 
-	private async scanInputs() {
-		if (this.options.traceLocal) {
-			const { traceLocal } = await import("../core/trace.js");
-			return traceLocal(this.options);
-		}
-		return this.options.repository
-			? scanRepository(this.options)
-			: scanWorkflows(this.options);
-	}
-
 	async execute(comparison?: {
 		results: ScanResult[];
 		baseline: ScanResult[];
@@ -70,7 +56,7 @@ export class ScanCommand {
 		try {
 			this.logger.debugOptions("Scanning workflows", this.options);
 			const reporter = await this.createReporter();
-			const results = comparison?.results ?? (await this.scanInputs());
+			const results = comparison?.results ?? (await scanInputs(this.options));
 			const totals = {
 				totalFiles: results.length,
 				totalActions: 0,
