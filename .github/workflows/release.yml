@@ -79,4 +79,27 @@ jobs:
           '
           echo "ARCHIVE=$archive" >> "$GITHUB_ENV"
       - name: Publish to npm
-        run: npm publish "$ARCHIVE" --ignore-scripts --access public
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          spec="@yochaiak/pinsha@$version"
+          if [[ "$(npm view "$spec" version --prefer-online 2>/dev/null)" == "$version" ]]; then
+            echo "$spec is already in the registry. Checking its archive."
+          else
+            npm publish "$ARCHIVE" --ignore-scripts --access public
+          fi
+      - name: Verify the public npm archive
+        run: |
+          published_packages="$RUNNER_TEMP/npm-result"
+          mkdir -p "$published_packages"
+          spec="@yochaiak/pinsha@${GITHUB_REF_NAME#v}"
+          for ((attempt=1; attempt<=30; attempt++)); do
+            if npm pack "$spec" --ignore-scripts --prefer-online --pack-destination "$published_packages" > "$RUNNER_TEMP/npm-pack.log" 2>&1; then
+              cmp "$ARCHIVE" "$published_packages/$ARCHIVE"
+              echo "$spec matches the tested GitHub archive."
+              exit 0
+            fi
+            sleep 10
+          done
+          cat "$RUNNER_TEMP/npm-pack.log"
+          echo "$spec did not become available in the registry."
+          exit 1
