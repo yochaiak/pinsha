@@ -6,6 +6,7 @@ import { readWorkflow, writeAtomic } from "../utils/file-utils.js";
 import { inlineText } from "../utils/format.js";
 import { ConsoleLogger, type Logger } from "../utils/logger.js";
 import { sanitizeError } from "../utils/sanitize.js";
+import { patchPath, workflowPatch } from "../utils/workflow-patch.js";
 import { checkParseErrors, createPinner, scanWorkflows } from "./workflows.js";
 
 export class PinCommand {
@@ -19,13 +20,20 @@ export class PinCommand {
 		{ file, actions }: ScanResult,
 	): Promise<PinResult> {
 		const original = await readWorkflow(file);
+		// The pinner computes edits in memory. Patch mode needs the same
+		// validated candidate as a direct pin but must never write it.
 		const result = await pinner.pinActions(
 			original,
 			actions,
-			this.options.dryRun ?? false,
+			!this.options.patch && this.options.dryRun,
 			file,
 		);
-		if (!this.options.dryRun && original !== result.updatedContent) {
+		if (this.options.patch) {
+			if ((await readWorkflow(file)) !== original)
+				throw new Error(
+					"Workflow changed during pinning. Review the changes and retry.",
+				);
+		} else if (!this.options.dryRun && original !== result.updatedContent) {
 			await writeAtomic(file, result.updatedContent, original);
 		}
 		return result;
@@ -38,9 +46,13 @@ export class PinCommand {
 			data: { attempted: 0, pinned: 0, skipped: 0, failed: 0, details: [] },
 		};
 		const { data } = result;
+		const { patch, dryRun, verbose } = this.options;
+		const patches: string[] = [];
 		let pinner: ActionPinner | undefined;
 		try {
 			this.logger.debugOptions("Pinning workflows", this.options);
+			if (patch && this.options.workflowsPath)
+				patchPath(this.options.workflowsPath);
 			const results = await scanWorkflows(this.options);
 			checkParseErrors(results);
 			if (!results.length) this.logger.warn("No workflow files found.");
@@ -55,6 +67,10 @@ export class PinCommand {
 				let edits: PinResult;
 				try {
 					edits = await this.processWorkflow(pinner, scan);
+					if (patch && edits.success)
+						patches.push(
+							workflowPatch(file, edits.originalContent, edits.updatedContent),
+						);
 				} catch (error) {
 					const reason = sanitizeError(error);
 					this.logger.error(`${file}: ${reason}`);
@@ -63,12 +79,11 @@ export class PinCommand {
 					continue;
 				}
 				data.pinned += edits.actionsPinned.length;
-				data.skipped += edits.actionsSkipped.length;
 				data.failed += edits.actionsFailed.length;
 
 				for (const { uses, sha, line, versionComment } of edits.actionsPinned) {
 					data.details.push({ file, action: uses, status: "pinned", sha });
-					if (this.options.dryRun || this.options.verbose) {
+					if (!patch && (dryRun || verbose)) {
 						const updated = uses.replace(/@.*/, `@${sha}`);
 						const suffix =
 							versionComment && "tag" in versionComment
@@ -85,10 +100,13 @@ export class PinCommand {
 					}
 				}
 				for (const { action, reason } of edits.actionsSkipped) {
+					const unsafe = patch && reason === "dynamic";
+					if (unsafe) data.failed++;
+					else data.skipped++;
 					data.details.push({
 						file,
 						action: action.uses,
-						status: "skipped",
+						status: unsafe ? "failed" : "skipped",
 						reason,
 					});
 					if (reason === "dynamic") {
@@ -112,14 +130,19 @@ export class PinCommand {
 					);
 				}
 			}
-			const label = this.options.dryRun ? "[DRY RUN] Would pin" : "Pinned";
-			console.log(
-				`${label} ${data.pinned}  ·  Skipped ${data.skipped}  ·  Failed ${data.failed}`,
-			);
+			const label = patch || dryRun ? "[DRY RUN] Would pin" : "Pinned";
+			const summary = `${label} ${data.pinned}  ·  Skipped ${data.skipped}  ·  Failed ${data.failed}`;
+			if (patch) {
+				this.logger.info(summary);
+				// Publish only a complete preview, even when a later workflow fails.
+				if (data.failed)
+					this.logger.error("No patch emitted. Resolve the errors and retry.");
+				else if (data.pinned) process.stdout.write(patches.join(""));
+			} else console.log(summary);
 			result.exitCode = exitManager.setExitCode({
 				command: "pin",
 				failedCount: data.failed,
-				pinnedCount: data.pinned,
+				pinnedCount: patch && data.failed ? 0 : data.pinned,
 			});
 			result.success = result.exitCode === 0;
 		} catch (error) {

@@ -342,3 +342,127 @@ test("strict baseline checks use the trusted checkout even when a PR changes a s
 		/baseline/,
 	);
 });
+
+function applyPatch(cwd, patch, check = false, expectFailure = false) {
+	const result = spawnSync(
+		"git",
+		["-c", "core.autocrlf=false", "apply", ...(check ? ["--check"] : []), "-"],
+		{
+			cwd,
+			input: patch,
+			encoding: "utf8",
+			env: {
+				SystemRoot: process.env.SystemRoot,
+				PATH: process.env.PATH,
+				GIT_CONFIG_GLOBAL: join(cwd, "empty-global-config"),
+				GIT_CONFIG_NOSYSTEM: "1",
+				GIT_CEILING_DIRECTORIES: dirname(cwd),
+			},
+			timeout: 15_000,
+		},
+	);
+	assert.ifError(result.error);
+	if (expectFailure) assert.notEqual(result.status, 0);
+	else assert.equal(result.status, 0, result.stderr);
+}
+
+test("a saved patch pins the reviewed SHA offline with byte-exact context", (t) => {
+	const { cwd, run, write, read } = project(t);
+	const other = ".github/workflows/部署 review.yaml";
+	const multiple = `\uFEFF${source}      - uses: &setup "demo/tools/setup@v1"
+      - uses: *setup
+      - run: |
+          echo demo/tools/setup@v1
+          echo two
+          echo three
+          echo four
+          echo five
+          echo six
+          echo seven
+      - uses: demo/tools/setup@v1`.replaceAll("\n", "\r\n");
+	write(other, multiple);
+	const args = ["pin", "--patch", "--no-git-resolver"];
+	const offline = { offlineAPI: true };
+	const { stdout: patch, stderr } = run([...args, "--verbose"], offline);
+	assert.match(stderr, /Would pin 4/);
+	assert.match(patch, /^diff --git /);
+	assert.equal(patch.match(/^@@ /gm).length, 3);
+	assert.equal(patch.match(/^\\ No newline at end of file$/gm).length, 2);
+	assert.equal(read(workflow), source);
+	assert.equal(read(other), multiple);
+	assert.equal(run([...args, "--dry-run"], offline).stdout, patch);
+	applyPatch(cwd, patch, true);
+
+	// Changed context invalidates the review. Checking never edits either file.
+	write(workflow, source.replace("build:", "release:"));
+	applyPatch(cwd, patch, true, true);
+	assert.equal(read(other), multiple);
+	write(workflow, source);
+
+	// Move the tag remotely after review. A new preview sees the new SHA,
+	// whereas git apply can install the previously reviewed bytes offline.
+	const moved = "b".repeat(40);
+	write("github.mjs", read("github.mjs").replaceAll(sha, moved));
+	assert.ok(run(args, offline).stdout.includes(moved));
+	applyPatch(cwd, patch);
+	assert.equal(read(workflow), source.replace("@v1", `@${sha}`));
+	assert.equal(
+		read(other),
+		multiple.replaceAll(
+			/(uses: (?:&setup )?["']?demo\/tools\/setup)@v1/g,
+			`$1@${sha}`,
+		),
+	);
+	run(["scan", "--strict-mode"]);
+	assert.equal(run(["pin", "--patch"]).stdout, "");
+});
+
+test("patch mode withholds every file on unresolved or unsafe edits", (t) => {
+	const { run, read, write } = project(t);
+	const args = ["pin", "--patch", "--no-git-resolver"];
+	const other = ".github/workflows/later.yml";
+	for (const [unsafe, status, reason] of [
+		[source.replace("@v1", "@missing"), 2, /@missing/],
+		[source.replace("@v1", `@\${{ matrix.version }}`), 2, /dynamic/],
+		[
+			`${source.replace("uses: ", "uses: &tool ")}        with:\n          label: *tool\n`,
+			2,
+			/anchor/,
+		],
+		[
+			"env:\n  TOOL: &tool demo/tools/setup@v1\njobs:\n  ci:\n    steps:\n      - uses: *tool\n",
+			2,
+			/anchor/,
+		],
+		[
+			"shared: &step { uses: demo/tools/setup@v1 }\njobs:\n  ci:\n    steps: [*step]\n",
+			2,
+			/anchor/,
+		],
+		[
+			source.replace("'demo/tools/setup@v1'", '"demo/tools/setup@v\\u0031"'),
+			2,
+			/scalar/,
+		],
+		["jobs: [\n", 1, /parse/],
+	]) {
+		write(other, unsafe);
+		const output = run(args, { status, offlineAPI: true });
+		assert.equal(output.stdout, "");
+		assert.match(output.stderr, reason);
+		assert.equal(read(workflow), source);
+		assert.equal(read(other), unsafe);
+	}
+});
+
+test("patch mode requires workflow paths below the project root", (t) => {
+	const { run } = project(t);
+	const outside = project(t);
+	const result = run(
+		["pin", "--patch", "-w", join(outside.cwd, ".github/workflows")],
+		{ status: 1 },
+	);
+	assert.equal(result.stdout, "");
+	assert.match(result.stderr, /current directory/);
+	assert.equal(outside.read(workflow), source);
+});

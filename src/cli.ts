@@ -8,6 +8,7 @@ async function optionsFor(command: Command): Promise<CLIOptions> {
 		config,
 		gitResolver,
 		includePrRefs,
+		patch,
 		unsafeAllowInsecureSsl,
 		unsafeAllowInsecureSsh,
 		...flags
@@ -20,8 +21,12 @@ async function optionsFor(command: Command): Promise<CLIOptions> {
 		...(unsafeAllowInsecureSsl && { unsafeAllowInsecureSSL: true }),
 		...(unsafeAllowInsecureSsh && { unsafeAllowInsecureSSH: true }),
 	});
-	// Accept the trusted baseline only as an explicit CLI argument.
-	return baseline === undefined ? options : { ...options, baseline };
+	// Accept baseline and patch mode only through explicit CLI arguments.
+	return {
+		...options,
+		...(baseline !== undefined && { baseline }),
+		...(patch && { patch: true }),
+	};
 }
 
 // Keep network clients out of the help, init and scan startup paths.
@@ -66,6 +71,7 @@ Examples:
   pinsha scan --strict-mode
   pinsha scan -o markdown -f report.md
   pinsha pin --dry-run
+  pinsha pin --patch > pinsha.patch
   pinsha validate --strict-mode
   pinsha scan -c .pinsha.yml
 `,
@@ -113,6 +119,10 @@ Examples:
 		});
 	workflows("pin", "Resolve tags and branches to full commit SHAs in place")
 		.alias("fix")
+		.option(
+			"--patch",
+			"Print a Git patch without writing workflows (implies --dry-run)",
+		)
 		.option("-d, --dry-run", "Show planned edits without writing workflows")
 		.option(
 			"--annotate-version",
