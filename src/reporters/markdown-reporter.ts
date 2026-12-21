@@ -1,6 +1,10 @@
 import type { ScanReport } from "../types/index.js";
-import { formatCoverage, markdownCode } from "../utils/format.js";
-import { actionStatus } from "../utils/report-metrics.js";
+import {
+	formatBaseline,
+	formatCoverage,
+	formatStatus,
+	markdownCode,
+} from "../utils/format.js";
 import type { Reporter } from "./base-reporter.js";
 
 export class MarkdownReporter implements Reporter {
@@ -18,6 +22,7 @@ export class MarkdownReporter implements Reporter {
 			"| ---: | ---: | ---: | ---: | ---: |",
 			`| ${report.totalFiles} | ${report.totalPinned} | ${report.totalUnpinned} | ${skipped} | ${formatCoverage(report.summary.pinCoverage)} |`,
 			"",
+			...(report.baseline ? [formatBaseline(report.baseline), ""] : []),
 			...report.summary.recommendations.map((text) => `- ${text}`),
 		];
 		for (const file of report.results) {
@@ -31,7 +36,7 @@ export class MarkdownReporter implements Reporter {
 			lines.push("| Line | Action | Status |", "| ---: | --- | --- |");
 			for (const action of file.actions) {
 				lines.push(
-					`| ${action.line} | ${markdownCode(action.uses)} | ${actionStatus(action)} |`,
+					`| ${action.line} | ${markdownCode(action.uses)} | ${formatStatus(action)} |`,
 				);
 			}
 		}

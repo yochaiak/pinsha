@@ -20,7 +20,7 @@ A tag like `@v7` can point to different code tomorrow. **Pinsha** finds floating
 With **Node.js 22.12+**, install [`@yochaiak/pinsha`](https://www.npmjs.com/package/@yochaiak/pinsha) in your project. It provides the `pinsha` command.
 
 ```sh
-npm install -D "@yochaiak/pinsha@1.0.1"
+npm install -D "@yochaiak/pinsha@1.1.0"
 npx pinsha scan
 npx pinsha pin --dry-run
 ```
@@ -43,7 +43,7 @@ npx pinsha validate --strict-mode
 
 ## Check pull requests
 
-Commit `package.json` and `package-lock.json`, then add this job to your workflow. It checks the pin format on disk without a GitHub API token.
+Add this job to your workflow to check pins on every pull request. The action installs no project dependencies and scans without a GitHub API token.
 
 ```yaml
 jobs:
@@ -55,14 +55,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-      - run: npm ci --ignore-scripts
-      - run: npx --no-install pinsha scan --strict-mode
+      - uses: yochaiak/pinsha@9395d0c4358843353148870f76fdcf2a00bb4189 # action/v1.1.0
 ```
 
-`--strict-mode` returns `4` for unpinned references. Strict validation also fails for unverifiable commits. Missing workflow files in strict mode and malformed YAML return `1`. [See all exit codes](https://yochaiak.github.io/pinsha/docs.html#exit-codes).
+The action uses strict mode and adds annotations by default. For gradual adoption, the CLI can compare a scan with a trusted baseline and report the new findings. [CI setup and baseline examples](https://yochaiak.github.io/pinsha/docs.html#continuous-integration)
 
 ## Choose what to check
 

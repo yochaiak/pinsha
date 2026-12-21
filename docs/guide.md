@@ -9,7 +9,7 @@ Use Node.js 22.12 or newer. From the root of your project, install [`@yochaiak/p
 If you installed the original v1.0.0 GitHub archive, run `npm uninstall pinsha` before installing the scoped package. Both provide the same executable.
 
 ```sh
-npm install -D "@yochaiak/pinsha@1.0.1"
+npm install -D "@yochaiak/pinsha@1.1.0"
 npx pinsha --version
 ```
 
@@ -17,10 +17,10 @@ Commit `package.json` and `package-lock.json` so teammates and CI install the sa
 
 ### Install from GitHub
 
-[GitHub Releases](https://github.com/yochaiak/pinsha/releases/tag/v1.0.1) provides the same package and a SHA-256 checksum. If you prefer to install directly from GitHub, use the following command.
+[GitHub Releases](https://github.com/yochaiak/pinsha/releases/tag/v1.1.0) provides the same package and a SHA-256 checksum. If you prefer to install directly from GitHub, use the following command.
 
 ```sh
-npm install -D https://github.com/yochaiak/pinsha/releases/download/v1.0.1/yochaiak-pinsha-1.0.1.tgz
+npm install -D https://github.com/yochaiak/pinsha/releases/download/v1.1.0/yochaiak-pinsha-1.1.0.tgz
 ```
 
 ## First run
@@ -54,6 +54,8 @@ npx pinsha scan -o markdown -f reports/actions.md
 ```
 
 `-o` or `--output-format` accepts `console`, `json` or `markdown`. Diagnostics use stderr. `-f` or `--output-file` writes a report and creates missing parent directories. Strict mode still produces a report when it finds unpinned references.
+
+Use `--github-annotations` on a GitHub-hosted check to show findings and YAML errors at their source locations. Pinsha limits annotation volume and keeps the complete findings in the report. JSON and Markdown output stay available.
 
 JSON schema `2.0.0` includes file paths, action references, one-based line and column numbers, per-file parse errors, and totals under `report`. `report.summary.pinCoverage` is the percentage of in-scope references pinned to a full SHA. Skipped references count toward `totalActions` only. Coverage is `null` when there are no eligible references or parsing failed. It measures pinning only.
 
@@ -150,7 +152,43 @@ SSH applies to Git lookups only. The API still needs a token for private commits
 
 ## Continuous integration
 
-After committing the dev dependency and lockfile, save this as `.github/workflows/pinsha.yml`. This check runs offline after dependency installation. It needs no API token for scanning.
+### Choose a policy
+
+| Goal | Use |
+| --- | --- |
+| Review literal SHA pins in source before merging | Run `pinsha scan --strict-mode` as a pull request check. It checks action steps and reusable workflow calls in the files it scans. |
+| Enforce pinned action code when GitHub runs a workflow | Enable GitHub's full-SHA policy. GitHub accepts dependencies locked by its workflow lockfile for onboarded workflows. The full-SHA policy permits version tags on reusable workflow calls. |
+| Keep readable tags while locking what GitHub runs | Generate the GitHub workflow dependency lockfile and enable GitHub's lockfile policy where available. Pin reusable workflow calls to a full SHA separately. |
+| Keep reviewed pins current | Enable Dependabot version updates for the `github-actions` ecosystem and review each proposed commit before merging. |
+
+Pinsha's strict scan checks literal source. It can flag a tag whose code GitHub resolves through a workflow lockfile. Choose the scan when your team requires literal pins in the source files. When your policy uses a lockfile, use GitHub's enforcement for the dependencies it covers and review reusable workflow calls in source. [GitHub's SHA policy](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository) · [Workflow dependency lockfiles](https://docs.github.com/en/actions/concepts/security/workflow-dependency-lockfiles)
+
+Use GitHub's `gh actions-lock --verify-local` for an offline check that source refs match their lockfile entries. Use `gh actions-lock --verify` with appropriate read access when you need an upstream check. Treat a local `./` action separately when planning adoption. GitHub's generator can migrate a repository-owned action to `$/` so the lockfile covers its dependencies. [GitHub's lockfile verifier and limits](https://github.com/github/gh-actions-lock/tree/main/verify#offline-check)
+
+### Use the scan-only GitHub Action
+
+Save this as `.github/workflows/pinsha.yml` to run Pinsha on pull requests from any project. The action bundles the scanner, runs offline after checkout and needs only read access for the checkout step.
+
+```yaml
+name: Check action pins
+on: [pull_request]
+permissions:
+  contents: read
+jobs:
+  pinsha:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: yochaiak/pinsha@9395d0c4358843353148870f76fdcf2a00bb4189 # action/v1.1.0
+```
+
+The default `workflows-path` is `.github/workflows`. Set it to another directory relative to the checkout to scan that directory. The `strict-mode` and `github-annotations` inputs default to `true`. Set `strict-mode: "false"` to report findings without failing the check. GitHub-hosted Linux, macOS and Windows runners are covered by the action's smoke tests.
+
+### Check a repository with the CLI
+
+After committing the dev dependency and lockfile, save this as `.github/workflows/pinsha.yml`. Scanning runs offline after dependency installation.
 
 ```yaml
 name: Check action pins
@@ -168,20 +206,112 @@ jobs:
         with:
           node-version: 24
       - run: npm ci --ignore-scripts
-      - run: npx --no-install pinsha scan --strict-mode
+      - run: npx --no-install pinsha scan --strict-mode --github-annotations
 ```
 
 For a separate online check in a trusted job, use `npx --no-install pinsha validate --strict-mode` with a suitable GitHub token. Review changes to the lockfile, workflow and configuration together.
+
+### Enforce only new findings during migration
+
+Generate a baseline with an ordinary JSON scan from the trusted base revision. Compare it with the candidate checkout using the same Pinsha version, working-directory convention, scan scope and policy. `--baseline` reports new, existing and resolved findings. With strict mode, a new floating reference returns exit code 4. Invalid baseline input or an incomplete scan returns exit code 1.
+
+The following workflow checks out both revisions and stores the baseline outside the candidate tree. It installs a fixed Pinsha version in a separate directory and reads workflow files without running project code.
+
+```yaml
+name: Check new unpinned actions
+on: [pull_request]
+permissions:
+  contents: read
+jobs:
+  pinsha:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the base revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      - name: Check out the pull request merge
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install Pinsha
+        run: npm --prefix "$RUNNER_TEMP/pinsha-tool" install --ignore-scripts --no-audit "@yochaiak/pinsha@1.1.0"
+      - name: Read the trusted baseline
+        working-directory: base
+        run: |
+          "$RUNNER_TEMP/pinsha-tool/node_modules/.bin/pinsha" scan -o json -f "$RUNNER_TEMP/pinsha-base.json"
+      - name: Check the candidate
+        working-directory: candidate
+        run: |
+          "$RUNNER_TEMP/pinsha-tool/node_modules/.bin/pinsha" scan --strict-mode --github-annotations --baseline "$RUNNER_TEMP/pinsha-base.json"
+```
+
+Require review for changes to the check and its policy. Keep its workflow definition in a ruleset-managed required workflow when your organization supports one. Generate the baseline from the branch the PR targets. Each unpinned occurrence counts, even when multiple steps use the same ref. Changing line numbers keeps a finding in the baseline. Renaming its file counts as resolving the previous finding and introducing a new one. Remove `--baseline` when the backlog is clear and you want to enforce every reference.
+
+### Adopt with reusable workflows
+
+This caller can live at `.github/workflows/ci.yml`. Its local reusable workflow runs from the same commit as the caller.
+
+```yaml
+name: CI
+on: [pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    uses: ./.github/workflows/verify.yml
+```
+
+Save the following reusable workflow at `.github/workflows/verify.yml` to verify the checkout on pull requests.
+
+```yaml
+name: Verify checkout
+on: workflow_call
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: git status --short
+```
+
+Run `pinsha scan --strict-mode` from the repository root to check both files. If you move the reusable workflow into another repository, use `OWNER/REPO/.github/workflows/verify.yml@FULL_COMMIT_SHA` in the caller. The caller's GitHub lockfile does not pin that call. The called workflow's repository manages its own dependencies. [Reuse workflows](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows) · [Lockfile coverage](https://docs.github.com/en/actions/concepts/security/workflow-dependency-lockfiles)
+
+### Keep pins current
+
+Save this as `.github/dependabot.yml` or add the update entry to your existing file.
+
+```yaml
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+```
+
+An inline version comment, such as `# v7.0.1` in the example above, keeps the intended release visible next to the commit. Review the upstream changes and the new SHA in the pull request, then check its Pinsha result before merging. [Dependabot support for Actions](https://docs.github.com/en/code-security/reference/supply-chain-security/supported-ecosystems-and-repositories#github-actions) · [Reviewing Dependabot pull requests](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/managing-pull-requests-for-dependency-updates)
 
 ## Exit codes
 
 | Code | Meaning |
 | --- | --- |
 | `0` | Completed. Inspect the report for findings when strict mode is off. |
-| `1` | Invalid input, configuration, YAML or another command error. Strict checks also fail if no files match. |
+| `1` | Invalid input, configuration, YAML, baseline or another command error. Strict and baseline checks also fail if no files match. |
 | `2` | Pinning failed without any successful edits. |
 | `3` | Pinning had both successful and failed edits. Inspect the diff. |
-| `4` | Strict mode found an unpinned reference or validation could not verify a commit. |
+| `4` | Strict mode found an unpinned reference or validation could not verify a commit. With a scan baseline, only new findings trigger this exit. |
 
 ## Troubleshooting
 

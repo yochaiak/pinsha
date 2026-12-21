@@ -1,9 +1,10 @@
-import { getPackageMetadata } from "./utils/version.js";
 import { Command, Option } from "commander";
 import type { CLIOptions } from "./types/index.js";
+import { getPackageMetadata } from "./utils/version.js";
 
 async function optionsFor(command: Command): Promise<CLIOptions> {
 	const {
+		baseline,
 		config,
 		gitResolver,
 		includePrRefs,
@@ -12,13 +13,15 @@ async function optionsFor(command: Command): Promise<CLIOptions> {
 		...flags
 	} = command.optsWithGlobals();
 	const { loadOptions } = await import("./config/config-loader.js");
-	return loadOptions(config, {
+	const options = await loadOptions(config, {
 		...flags,
 		...(gitResolver === false && { useGitResolverFirst: false }),
 		...(includePrRefs && { includePRRefs: true }),
 		...(unsafeAllowInsecureSsl && { unsafeAllowInsecureSSL: true }),
 		...(unsafeAllowInsecureSsh && { unsafeAllowInsecureSSH: true }),
 	});
+	// Accept the trusted baseline only as an explicit CLI argument.
+	return baseline === undefined ? options : { ...options, baseline };
 }
 
 // Keep network clients out of the help, init and scan startup paths.
@@ -86,6 +89,7 @@ Examples:
 			);
 	}
 	workflows("scan", "Report floating references without contacting GitHub")
+		.option("--github-annotations", "Emit GitHub Actions annotations on stderr")
 		.addOption(
 			new Option("-o, --output-format <format>", "Report format").choices([
 				"console",
@@ -94,7 +98,14 @@ Examples:
 			]),
 		)
 		.option("-f, --output-file <path>", "Write the report to a file")
-		.option("--strict-mode", "Fail if any remote references are unpinned")
+		.option(
+			"--strict-mode",
+			"Fail on unpinned references (only new findings with --baseline)",
+		)
+		.option(
+			"--baseline <path>",
+			"Compare with a trusted JSON report from a base revision",
+		)
 		.action(async (_, cmd) => {
 			const options = await optionsFor(cmd);
 			const { scanCommand } = await import("./commands/scan.js");

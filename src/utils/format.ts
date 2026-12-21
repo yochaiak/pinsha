@@ -1,3 +1,6 @@
+import type { BaselineCounts, GitHubAction } from "../types/index.js";
+import { actionStatus } from "./report-metrics.js";
+
 /** Keep workflow data on a single line in terminals and CI logs. */
 export function inlineText(value: string): string {
 	return value.replace(
@@ -18,6 +21,25 @@ export function markdownCode(value: string): string {
 	return `${fence} ${text} ${fence}`;
 }
 
+export function formatBaseline(counts: BaselineCounts): string {
+	return `Baseline · ${counts.new} new · ${counts.existing} existing · ${counts.resolved} resolved`;
+}
+
+export function formatStatus(action: GitHubAction): string {
+	const status = actionStatus(action);
+	return action.baselineStatus
+		? `${status} · ${action.baselineStatus}`
+		: status;
+}
+
 export function formatCoverage(coverage: number | null): string {
 	return coverage === null ? "N/A" : `${coverage}%`;
+}
+
+/** The Actions runner recognizes current command prefixes after leading space,
+ * and legacy commands anywhere on a line. Use JSON-safe escapes for log output. */
+export function escapeRunnerLog(text: string): string {
+	return text
+		.replaceAll("##[", "#\\u0023[")
+		.replace(/^([^\S\r\n]*)::/gm, "$1\\u003a:");
 }

@@ -6,22 +6,47 @@ import { getPackageVersion } from "../utils/version.js";
 
 describe("published examples", () => {
 	it.each(["README.md", "docs/guide.md"])(
-		"keeps the CI example in %s fully pinned",
+		"checks the workflow examples in %s for literal pins",
 		async (path) => {
 			const source = await readFile(path, "utf8");
 			const workflows = [...source.matchAll(/```yaml\n([\s\S]*?)\n```/g)]
 				.map((match) => match[1] ?? "")
 				.filter((s) => parse(s).jobs);
-			expect(workflows).toHaveLength(1);
+			expect(workflows.length).toBeGreaterThan(0);
 			for (const workflow of workflows) {
 				expect(scanText(workflow)).toMatchObject({
 					errors: [],
-					pinned: 2,
 					unpinned: 0,
 				});
 			}
 		},
 	);
+	it("demonstrates a local reusable workflow and a Dependabot update entry", async () => {
+		const source = await readFile("docs/guide.md", "utf8");
+		const recipes = [...source.matchAll(/```yaml\n([\s\S]*?)\n```/g)].map(
+			(match) => parse(match[1] ?? ""),
+		);
+		expect(recipes).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					jobs: { verify: { uses: "./.github/workflows/verify.yml" } },
+				}),
+				expect.objectContaining({
+					on: "workflow_call",
+				}),
+				{
+					version: 2,
+					updates: [
+						{
+							"package-ecosystem": "github-actions",
+							directory: "/",
+							schedule: { interval: "weekly" },
+						},
+					],
+				},
+			]),
+		);
+	});
 	it("uses the scoped package and matching version in all quick starts", async () => {
 		const version = await getPackageVersion();
 		const archive = `https://github.com/yochaiak/pinsha/releases/download/v${version}/yochaiak-pinsha-${version}.tgz`;

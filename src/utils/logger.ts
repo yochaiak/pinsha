@@ -1,6 +1,6 @@
 import chalk from "chalk";
 import type { CLIOptions } from "../types/index.js";
-import { inlineText } from "./format.js";
+import { escapeRunnerLog, inlineText } from "./format.js";
 import { sanitizeOptions } from "./sanitize.js";
 
 export interface Logger {
@@ -21,19 +21,20 @@ export class ConsoleLogger implements Logger {
 	}
 
 	warn(message: string): void {
-		this.info(chalk.yellow(`⚠ ${inlineText(message)}`));
+		this.info(chalk.yellow(`⚠ ${escapeRunnerLog(inlineText(message))}`));
 	}
 
 	error(message: string): void {
-		this.info(chalk.red(`✗ ${inlineText(message)}`));
+		this.info(chalk.red(`✗ ${escapeRunnerLog(inlineText(message))}`));
 	}
 
 	success(message: string): void {
-		this.info(chalk.green(`✓ ${inlineText(message)}`));
+		this.info(chalk.green(`✓ ${escapeRunnerLog(inlineText(message))}`));
 	}
 
 	debug(message: string): void {
-		if (this.verbose) this.info(chalk.gray(`[DEBUG] ${inlineText(message)}`));
+		if (this.verbose)
+			this.info(chalk.gray(`[DEBUG] ${escapeRunnerLog(inlineText(message))}`));
 	}
 
 	debugOptions(message: string, options: CLIOptions): void {

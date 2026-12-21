@@ -6,7 +6,7 @@ Release automation lives in [release.yml](.github/workflows/release.yml). A vers
 
 1. Update the version in `package.json` and `package-lock.json` with `npm version X.Y.Z --no-git-tag-version`. Keep the public npm package name `@yochaiak/pinsha` and the executable name `pinsha`.
 2. Write `docs/releases/vX.Y.Z.md` and update `CHANGELOG.md`. Update the versioned npm install commands, download URLs and examples in the README, guide and landing page.
-3. Run `npm ci`, `npm run check`, `npm run test:package`, `npm audit` and `npm run bench`. Review `npm pack --dry-run` and the resolved actions with `node dist/bin.js validate --strict-mode`.
+3. Run `npm ci` and `npm run build:action`. Commit the refreshed action bundle when it changes. Run `npm run check`, `npm run test:package`, `npm audit` and `npm run bench`. Review `npm pack --dry-run` and the resolved actions with `node dist/bin.js validate --strict-mode`.
 4. Merge the reviewed changes to `main`. Check the Node and operating system matrix and the Pages deployment before tagging.
 
 ## Publish to GitHub
@@ -23,7 +23,9 @@ Watch [Release](https://github.com/yochaiak/pinsha/actions/workflows/release.yml
 
 ## Publish the same archive to npm
 
-Select the existing version tag when dispatching **Release**. Enable the npm input only when publication is intended. The workflow verifies the checksum, package name and version. The npm job needs publishing access through the repository's npm authentication or [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/).
+Select the existing version tag when dispatching **Release**. Enable the npm input when the archive is ready for publication. The workflow verifies the checksum, package name and version and publishes through [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/).
+
+The trusted publisher on npm is bound to `yochaiak/pinsha`, `release.yml` and the GitHub `npm` environment, which accepts version tags. It permits direct npm publication. GitHub supplies the identity and npm generates provenance for the public release.
 
 ```sh
 gh workflow run release.yml --ref "v$version" -f npm=true

@@ -1,0 +1,22 @@
+name: Pinsha
+description: Check GitHub Actions references for full-length commit SHAs without installing project dependencies.
+author: Yochai Akoka
+branding:
+  icon: check-circle
+  color: green
+inputs:
+  workflows-path:
+    description: Directory to scan, relative to the checked-out workspace.
+    required: false
+    default: .github/workflows
+  strict-mode:
+    description: Fail when references are unpinned or no workflow files match.
+    required: false
+    default: "true"
+  github-annotations:
+    description: Report findings on the affected workflow lines in GitHub Actions.
+    required: false
+    default: "true"
+runs:
+  using: node24
+  main: action/index.mjs
