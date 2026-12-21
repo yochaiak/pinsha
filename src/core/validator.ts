@@ -8,6 +8,7 @@ import type {
 	GitHubAction,
 	LookupFailure,
 } from "../types/index.js";
+import { mapLimit } from "../utils/concurrency.js";
 import { getBaseRepo, getRepoKey } from "../utils/repo-utils.js";
 
 export type CheckResult = ({ sha: string } | LookupFailure) & {
@@ -47,7 +48,21 @@ export class ActionValidator {
 			: commit;
 	}
 
-	async check(action: GitHubAction): Promise<CheckResult> {
+	async checkAll(
+		targets: ReadonlyMap<string, GitHubAction>,
+	): Promise<Map<string, CheckResult>> {
+		const checks = new Map<string, CheckResult>();
+		await mapLimit(
+			[...targets],
+			this.options.maxConcurrency ?? 5,
+			async ([key, action]) => {
+				checks.set(key, await this.check(action));
+			},
+		);
+		return checks;
+	}
+
+	private async check(action: GitHubAction): Promise<CheckResult> {
 		const { owner, sha } = action;
 		if (!sha) return { code: "unresolved_ref" };
 		this.resolver ??= new Resolver({

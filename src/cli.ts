@@ -6,6 +6,8 @@ async function optionsFor(command: Command): Promise<CLIOptions> {
 	const {
 		baseline,
 		config,
+		from: _from,
+		to: _to,
 		gitResolver,
 		includePrRefs,
 		patch,
@@ -57,10 +59,10 @@ export async function setupCLI(): Promise<Command> {
 			Number,
 		)
 		.addOption(
-			new Option("--git-protocol <protocol>", "Git transport for pin").choices([
-				"https",
-				"ssh",
-			]),
+			new Option(
+				"--git-protocol <protocol>",
+				"Git transport for pin and update",
+			).choices(["https", "ssh"]),
 		)
 		.option("--ssh-key-path <path>", "SSH identity file")
 		.option("--known-hosts-path <path>", "SSH known_hosts file")
@@ -85,6 +87,7 @@ Examples:
   pinsha scan -o markdown -f report.md
   pinsha pin --dry-run
   pinsha pin --patch > pinsha.patch
+  pinsha update owner/repo --from <full-sha> --to v1.2.3 > update.patch
   pinsha validate --strict-mode
   pinsha scan -c .pinsha.yml
 `,
@@ -158,6 +161,25 @@ Examples:
 			const options = await optionsFor(cmd);
 			const { pinCommand } = await import("./commands/pin.js");
 			await pinCommand(options);
+		});
+	workflows(
+		"update",
+		"Preview a Git patch for one existing full SHA without writing workflows",
+	)
+		.argument("<owner/repo>", "Repository to update, including its subpaths")
+		.requiredOption("--from <sha>", "Current full 40-character commit SHA")
+		.requiredOption(
+			"--to <tag-or-sha>",
+			"Exact SemVer release tag or full commit SHA",
+		)
+		.option(
+			"--annotate-version",
+			"Add a verified release comment on uncommented lines",
+		)
+		.action(async (repository, { from, to }, cmd) => {
+			const options = await optionsFor(cmd);
+			const { updateCommand } = await import("./commands/update.js");
+			await updateCommand({ repository, from, to }, options);
 		});
 	workflows("validate", "Check full commit SHAs against the GitHub API")
 		.option(

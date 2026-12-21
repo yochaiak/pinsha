@@ -3,7 +3,7 @@
  * Core types for the AST-based scanner and pinner
  */
 
-import type { LookupResult } from "../types/index.js";
+import type { LookupResult, PinUpdate } from "../types/index.js";
 
 // YAML Addressing
 export type YamlPath = Array<string | number>;
@@ -67,6 +67,7 @@ export interface VisitorContext {
 	content: string;
 	eol: "\n" | "\r\n";
 	resolutions?: ResolutionMap;
+	update?: PinUpdate;
 }
 // Text Edit for surgical patches
 export interface TextEdit {

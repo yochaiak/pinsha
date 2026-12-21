@@ -88,6 +88,12 @@ export interface ResolvedRef {
 	kind?: "tag" | "branch" | "other";
 }
 
+export interface PinUpdate extends ResolvedRef {
+	repository: string;
+	from: string;
+	tag?: string;
+}
+
 export interface LookupFailure {
 	code:
 		| "unresolved_ref"

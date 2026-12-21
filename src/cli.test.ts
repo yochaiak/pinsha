@@ -3,10 +3,12 @@ import { setupCLI } from "./cli.js";
 import { initCommand } from "./commands/init.js";
 import { pinCommand } from "./commands/pin.js";
 import { scanCommand } from "./commands/scan.js";
+import { updateCommand } from "./commands/update.js";
 import { validateCommand } from "./commands/validate.js";
 
 vi.mock("./commands/init.js", () => ({ initCommand: vi.fn() }));
 vi.mock("./commands/scan.js", () => ({ scanCommand: vi.fn() }));
+vi.mock("./commands/update.js", () => ({ updateCommand: vi.fn() }));
 vi.mock("./commands/validate.js", () => ({ validateCommand: vi.fn() }));
 vi.mock("./commands/pin.js", () => ({ pinCommand: vi.fn() }));
 
@@ -82,6 +84,26 @@ describe("command dispatch", () => {
 		await expect(
 			run("scan", "--repository", "-w", "workflows"),
 		).rejects.toThrow(/either --repository/);
+	});
+	it("passes exact update selectors outside the shared config", async () => {
+		const from = "a".repeat(40);
+		await run(
+			"update",
+			"org/tool",
+			"--from",
+			from,
+			"--to",
+			"1.2.3",
+			"--annotate-version",
+			"--no-git-resolver",
+		);
+		expect(updateCommand).toHaveBeenCalledExactlyOnceWith(
+			{ repository: "org/tool", from, to: "1.2.3" },
+			expect.objectContaining({
+				annotateVersion: true,
+				useGitResolverFirst: false,
+			}),
+		);
 	});
 	it("supports filters on validate", async () => {
 		await run(
