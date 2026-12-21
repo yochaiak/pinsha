@@ -380,6 +380,52 @@ test("preview, fix, strict scan, and validation agree on a subpath reference", (
 	run(["validate", "--strict-mode"], { ...offline, status: 4 });
 });
 
+test("validation traces local calls only on request and includes each selected manifest once", (t) => {
+	const { run, write } = project(t);
+	const manifest = (uses) =>
+		`runs:\n  using: composite\n  steps:\n    - uses: ${uses}\n`;
+	const custom = "more tools/action.yml";
+	const second = "other/action.yaml";
+	const shared = "shared/action.yml";
+	write(workflow, source.replace("demo/tools/setup@v1", "./shared"));
+	write("action.yml", manifest("./shared"));
+	write(custom, manifest("./shared"));
+	write(second, manifest(`demo/tools@${sha}`));
+	write(shared, manifest(`demo/tools@${sha}`));
+	write("scan.yml", "traceLocal: true\n");
+	const args = ["validate", "--strict-mode", "-o", "json", "-c", "scan.yml"];
+	const offline = { offlineAPI: true };
+	const ordinary = JSON.parse(run(args, offline).stdout).report;
+	assert.equal(ordinary.totals.files, 1);
+	assert.equal(ordinary.totals.skipped, 1);
+	const scope = [
+		...args,
+		"--repository",
+		"--manifest",
+		custom,
+		"--manifest",
+		second,
+		"--trace-local",
+	];
+	const { report } = JSON.parse(run(scope, offline).stdout);
+	assert.deepEqual(
+		report.results.map(({ file }) => file),
+		[workflow, "action.yml", custom, second, shared],
+	);
+	assert.equal(report.totals.verified, 2);
+
+	write("github.mjs", "globalThis.fetch = () => process.exit(99);");
+	write(shared, manifest("./missing"));
+	const failure = run(scope, { ...offline, status: 1 });
+	const incomplete = JSON.parse(failure.stdout).report;
+	assert.equal(incomplete.complete, false);
+	assert.equal(incomplete.errors[0].file, shared);
+	assert.match(
+		failure.stderr,
+		/Local trace incomplete at shared\/action.yml:4:13/,
+	);
+});
+
 test("target existence is opt-in, case-sensitive and separate from commit-only validation", (t) => {
 	const { run, write, read } = project(t);
 	const pinned = source.replace("@v1", `@${sha}`);
