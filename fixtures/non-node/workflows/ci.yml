@@ -1,0 +1,10 @@
+name: Example build
+on: [pull_request]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: printf '%s\n' 'The reference above is scanned in this fixture.'

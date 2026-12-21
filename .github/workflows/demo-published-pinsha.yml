@@ -1,0 +1,26 @@
+name: Published Pinsha action verification
+on:
+  pull_request:
+    branches: [release/v1.1.0]
+    paths: [fixtures/non-node/**, .github/workflows/demo-published-pinsha.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: Scan a non-Node project
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: source
+          sparse-checkout: fixtures/non-node
+          sparse-checkout-cone-mode: false
+      - name: Check the fixture checkout
+        run: test ! -e source/package.json
+      - uses: yochaiak/pinsha@9395d0c4358843353148870f76fdcf2a00bb4189 # release candidate
+        with:
+          workflows-path: source/fixtures/non-node/workflows
