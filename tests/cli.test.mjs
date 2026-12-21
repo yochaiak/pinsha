@@ -212,7 +212,7 @@ test("invalid options, config, and workflow syntax fail with useful diagnostics"
 });
 
 test("version comments preserve user notes and distinguish annotated tags from version-shaped branches", (t) => {
-	const { run, read, write } = project(t);
+	const { cwd, run, read, write } = project(t);
 	const tagObject = "b".repeat(40);
 	write(
 		"github.mjs",
@@ -249,11 +249,20 @@ test("version comments preserve user notes and distinguish annotated tags from v
 	assert.match(preview.stderr, /Skipped version comment.*branch/);
 	assert.equal(read(workflow), file);
 
-	write("pinsha.yml", "annotateVersion: true\n");
-	run(["fix", "--no-git-resolver", "-c", "pinsha.yml"], offline);
 	const expected = file
 		.replace('@v1.2.3"', `@${sha}" # v1.2.3`)
 		.replace(/@v[0-9.]+/g, `@${sha}`);
+	const patch = run([...args, "--patch"], offline);
+	assert.match(patch.stderr, /Skipped version comment.*branch/);
+	assert.doesNotMatch(patch.stdout, /Skipped version comment/);
+	assert.equal(read(workflow), file);
+	applyPatch(cwd, patch.stdout, true);
+	applyPatch(cwd, patch.stdout);
+	assert.equal(read(workflow), expected);
+
+	write(workflow, file);
+	write("pinsha.yml", "annotateVersion: true\n");
+	run(["fix", "--no-git-resolver", "-c", "pinsha.yml"], offline);
 	assert.equal(read(workflow), expected);
 	const repeated = run(args, offline);
 	assert.equal(repeated.stderr, "");
