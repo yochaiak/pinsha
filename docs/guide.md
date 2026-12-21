@@ -163,6 +163,29 @@ SSH applies to Git lookups only. The API still needs a token for private commits
 
 Pinsha's strict scan checks literal source. It can flag a tag whose code GitHub resolves through a workflow lockfile. Choose the scan when your team requires literal pins in the source files. When your policy uses a lockfile, use GitHub's enforcement for the dependencies it covers and review reusable workflow calls in source. [GitHub's SHA policy](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository) · [Workflow dependency lockfiles](https://docs.github.com/en/actions/concepts/security/workflow-dependency-lockfiles)
 
+Use GitHub's `gh actions-lock --verify-local` for an offline check that source refs match their lockfile entries. Use `gh actions-lock --verify` with appropriate read access when you need an upstream check. Treat a local `./` action separately when planning adoption. GitHub's generator can migrate a repository-owned action to `$/` so the lockfile covers its dependencies. [GitHub's lockfile verifier and limits](https://github.com/github/gh-actions-lock/tree/main/verify#offline-check)
+
+### Use the scan-only GitHub Action
+
+Save this as `.github/workflows/pinsha.yml` to run Pinsha on pull requests from any project. The action bundles the scanner, runs offline after checkout and needs only read access for the checkout step.
+
+```yaml
+name: Check action pins
+on: [pull_request]
+permissions:
+  contents: read
+jobs:
+  pinsha:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: yochaiak/pinsha@9395d0c4358843353148870f76fdcf2a00bb4189 # action/v1.1.0
+```
+
+The default `workflows-path` is `.github/workflows`. Set it to another directory relative to the checkout to scan that directory. The `strict-mode` and `github-annotations` inputs default to `true`. Set `strict-mode: "false"` to report findings without failing the check. GitHub-hosted Linux, macOS and Windows runners are covered by the action's smoke tests.
+
 ### Check a repository with the CLI
 
 After committing the dev dependency and lockfile, save this as `.github/workflows/pinsha.yml`. Scanning runs offline after dependency installation.
