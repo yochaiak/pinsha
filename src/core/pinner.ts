@@ -2,6 +2,7 @@ import { DocumentRegistry } from "../ast/document-registry.js";
 import { IRBuilder } from "../ast/ir-builder.js";
 import type { ActionRef, ResolutionMap } from "../ast/types.js";
 import { applyEdits, PinPlanVisitor } from "../ast/visitor.js";
+import { apiFailure } from "../resolvers/lookup-failure.js";
 import { Resolver } from "../resolvers/resolver-interface.js";
 import type {
 	GitHubAction,
@@ -13,7 +14,8 @@ import { filterActions } from "../utils/action-filter.js";
 import { getResolutionKey } from "../utils/action-key.js";
 import { mapLimit } from "../utils/concurrency.js";
 import type { GitResolverOptions } from "../utils/git-resolver.js";
-import { getBaseRepo, getRepoKey } from "../utils/repo-utils.js";
+import { getRepoKey } from "../utils/repo-utils.js";
+import { type PendingRef, pendingRefs } from "./pin-refs.js";
 import { toGitHubAction } from "./scanner.js";
 
 interface PinnerOptions extends GitResolverOptions {
@@ -41,6 +43,7 @@ export class ActionPinner {
 	private readonly resolver: Resolver;
 	private readonly registry = new DocumentRegistry();
 	private readonly irBuilder = new IRBuilder();
+	private prepared: ResolutionMap | undefined;
 
 	constructor(
 		githubToken?: string,
@@ -113,7 +116,11 @@ export class ActionPinner {
 			eol: cached.eol,
 			...(update
 				? { update }
-				: { resolutions: await this.buildResolutions(actions) }),
+				: {
+						resolutions:
+							this.prepared ??
+							(await this.buildResolutions(pendingRefs(actions))),
+					}),
 		}).visit(selected);
 
 		let updatedContent = fileContent;
@@ -170,26 +177,19 @@ export class ActionPinner {
 		};
 	}
 
-	/** Batch all subpaths and repeated uses of one repository into one Git call. */
-	private async buildResolutions(actions: ActionRef[]): Promise<ResolutionMap> {
+	/** Freeze the selected refs before the first file is edited. */
+	async prepare(pending: PendingRef[]): Promise<void> {
+		this.prepared = await this.buildResolutions(pending);
+	}
+
+	private async buildResolutions(
+		pending: PendingRef[],
+	): Promise<ResolutionMap> {
 		const byRepo = new Map<
 			string,
 			{ owner: string; repo: string; refs: Set<string> }
 		>();
-		for (const action of actions) {
-			const ref = action.ref || action.version;
-			if (
-				!ref ||
-				action.isAlias ||
-				action.sha ||
-				action.isDynamic ||
-				(action.kind !== "step" && action.kind !== "reusable-workflow") ||
-				/^[a-f0-9]{7,40}$/i.test(ref)
-			)
-				continue;
-
-			const { owner } = action;
-			const repo = getBaseRepo(action.repo);
+		for (const { owner, repo, ref } of pending) {
 			const key = getRepoKey(owner, repo).toLowerCase();
 			const batch = byRepo.get(key) ?? { owner, repo, refs: new Set<string>() };
 			batch.refs.add(ref);
@@ -201,11 +201,18 @@ export class ActionPinner {
 			[...byRepo.values()],
 			this.options.maxConcurrency ?? 5,
 			async ({ owner, repo, refs }) => {
-				const results = await this.resolver.resolveBatch(owner, repo, [
-					...refs,
-				]);
-				for (const [ref, result] of results) {
-					resolutions.set(getResolutionKey(owner, repo, ref), result);
+				try {
+					const results = await this.resolver.resolveBatch(owner, repo, [
+						...refs,
+					]);
+					for (const [ref, result] of results) {
+						resolutions.set(getResolutionKey(owner, repo, ref), result);
+					}
+				} catch (error) {
+					// A failed batch must not suppress another repository's edits.
+					const failure = apiFailure(error);
+					for (const ref of refs)
+						resolutions.set(getResolutionKey(owner, repo, ref), failure);
 				}
 			},
 		);
@@ -213,6 +220,7 @@ export class ActionPinner {
 	}
 
 	destroy(): void {
+		this.prepared = undefined;
 		this.registry.clear();
 		this.resolver.clearCaches();
 	}

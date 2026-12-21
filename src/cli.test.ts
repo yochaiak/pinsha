@@ -162,6 +162,59 @@ describe("command dispatch", () => {
 			manifests: ["tools/first/action.yml", "tools/second/action.yaml"],
 		};
 
+		it("keeps individually selected paths distinct from report output paths", async () => {
+			const files = [".github/workflows/ci.yml", "tools/action.yml"];
+			const flags = files.flatMap((file) => ["--file", file]);
+			await run("scan", ...flags, "-f", "scan.json");
+			await run("fix", ...flags);
+			await run("update", ...selectors, ...flags);
+			await run("validate", ...flags, "--trace-local", "-f", "validation.json");
+			expect(scanCommand).toHaveBeenCalledWith(
+				expect.objectContaining({ files, outputFile: "scan.json" }),
+			);
+			expect(pinCommand).toHaveBeenCalledWith(
+				expect.objectContaining({ files }),
+			);
+			expect(updateCommand).toHaveBeenCalledWith(
+				expect.objectContaining({ repository: "org/tool" }),
+				expect.objectContaining({ files }),
+			);
+			expect(validateCommand).toHaveBeenCalledWith(
+				expect.objectContaining({
+					files,
+					traceLocal: true,
+					outputFile: "validation.json",
+				}),
+			);
+		});
+
+		it.each(["scan", "pin", "update", "validate"])(
+			"rejects mixed --file scopes before reading inputs for %s",
+			async (name) => {
+				const args = [
+					name,
+					...(name === "update" ? selectors : []),
+					"--file",
+					"action.yml",
+				];
+				for (const other of [
+					["--repository"],
+					["--manifest", "x/action.yml"],
+					["-w", ".github/workflows"],
+				]) {
+					await expect(
+						run(...args, ...other, "-c", "missing-config.yml"),
+					).rejects.toThrow(/Use --file without/);
+				}
+				vi.stubEnv("PINSHA_WORKFLOWS_PATH", "other");
+				await expect(run(...args)).rejects.toThrow(/custom workflowsPath/);
+				expect(scanCommand).not.toHaveBeenCalled();
+				expect(pinCommand).not.toHaveBeenCalled();
+				expect(updateCommand).not.toHaveBeenCalled();
+				expect(validateCommand).not.toHaveBeenCalled();
+			},
+		);
+
 		it("keeps the update repository separate from the chosen files", async () => {
 			await run("update", ...selection, ...selectors);
 			expect(updateCommand).toHaveBeenCalledExactlyOnceWith(
@@ -206,6 +259,7 @@ describe("command dispatch", () => {
 			for (const options of [pin, update, validate]) {
 				expect(options).not.toHaveProperty("repository");
 				expect(options).not.toHaveProperty("manifests");
+				expect(options).not.toHaveProperty("files");
 				expect(options).not.toHaveProperty("traceLocal");
 			}
 		});

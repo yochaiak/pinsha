@@ -55,7 +55,10 @@ export class ValidateCommand {
 				"Cannot safely write a report to a YAML path after an input read failure.",
 			);
 		}
-		await checkReportPath(outputFile, files ?? []);
+		await checkReportPath(
+			outputFile,
+			files ?? (this.options.files ?? []).map((file) => ({ file })),
+		);
 		await writeAtomic(outputFile, `${output}\n`);
 		this.logger.success(
 			validationText(`Report saved to ${outputFile}`, this.options.githubToken),

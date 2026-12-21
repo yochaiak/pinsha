@@ -17,6 +17,11 @@ import { readWorkflow } from "../utils/file-utils.js";
 import { getRepoKey } from "../utils/repo-utils.js";
 
 export interface ScannerOptions {
+	onUnpinned?(
+		file: string,
+		content: string,
+		actions: readonly ActionRef[],
+	): void;
 	requireActionManifests?: boolean;
 	traceLocal?: boolean;
 	maxConcurrency?: number;
@@ -105,6 +110,7 @@ export class WorkflowScanner {
 				content,
 				eol: cached.eol,
 			}).visit(selected);
+			if (stats.unpinned) this.options.onUnpinned?.(file, content, selected);
 
 			return {
 				file,

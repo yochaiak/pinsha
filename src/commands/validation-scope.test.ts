@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -189,6 +189,33 @@ describe("validation scope", () => {
 		expect(result.exitCode).toBe(1);
 		expect(result.error).toContain("repository-relative");
 		expect(result.report.complete).toBe(false);
+		expect(Resolver.prototype.validateSha).not.toHaveBeenCalled();
+	});
+
+	it("protects a rejected explicit input from its report and permits a separate output", async () => {
+		const input = '{"private":true}\n';
+		await writeFile("package.json", input);
+		const validation: CLIOptions = {
+			files: ["./package.json"],
+			outputFormat: "json",
+		};
+		const collision = await new ValidateCommand({
+			...validation,
+			outputFile: "package.json",
+		}).execute();
+		expect(collision.exitCode).toBe(1);
+		expect(collision.error).toContain("Cannot overwrite an input file");
+		expect(await readFile("package.json", "utf8")).toBe(input);
+		const separate = await new ValidateCommand({
+			...validation,
+			outputFile: "validation.json",
+		}).execute();
+		expect(separate.exitCode).toBe(1);
+		expect(JSON.parse(await readFile("validation.json", "utf8"))).toMatchObject(
+			{
+				report: { complete: false },
+			},
+		);
 		expect(Resolver.prototype.validateSha).not.toHaveBeenCalled();
 	});
 });

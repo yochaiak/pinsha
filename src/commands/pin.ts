@@ -1,4 +1,7 @@
+import { hash } from "node:crypto";
+import { type PendingRef, pendingRefs } from "../core/pin-refs.js";
 import type { ActionPinner } from "../core/pinner.js";
+import type { ScannerOptions } from "../core/scanner.js";
 import type { CLIOptions, PinResult, ScanResult } from "../types/index.js";
 import type { PinCommandResult } from "../utils/command-result.js";
 import { exitManager } from "../utils/exit-manager.js";
@@ -23,8 +26,17 @@ export class PinCommand {
 	private async processWorkflow(
 		pinner: ActionPinner,
 		{ file, actions }: ScanResult,
+		digest: string | undefined,
 	): Promise<PinResult> {
+		// Network lookups run before we reopen any file. A parent directory
+		// could have been replaced by a symlink in the meantime.
+		const selected = this.options.repository || this.options.files?.length;
+		if (selected) await checkEditPath(file);
 		const original = await readWorkflow(file);
+		if (hash("sha256", original) !== digest)
+			throw new Error(
+				"Workflow changed during pinning. Review the changes and retry.",
+			);
 		// The pinner computes edits in memory. Patch mode needs the same
 		// validated candidate as a direct pin but must never write it.
 		const result = await pinner.pinActions(
@@ -33,14 +45,13 @@ export class PinCommand {
 			!this.options.patch && this.options.dryRun,
 			file,
 		);
-		if (this.options.repository && original !== result.updatedContent)
-			await checkEditPath(file);
 		if (this.options.patch) {
 			if ((await readWorkflow(file)) !== original)
 				throw new Error(
 					"Workflow changed during pinning. Review the changes and retry.",
 				);
 		} else if (!this.options.dryRun && original !== result.updatedContent) {
+			if (selected) await checkEditPath(file);
 			await writeAtomic(file, result.updatedContent, original);
 		}
 		return result;
@@ -60,7 +71,19 @@ export class PinCommand {
 			this.logger.debugOptions("Pinning workflows", this.options);
 			if (patch && this.options.workflowsPath)
 				patchPath(this.options.workflowsPath);
-			const results = await scanInputs(this.options, "edit");
+			// Retain one digest and the lookup keys per pending file. Process the
+			// keys in scan order, independent of filesystem completion order.
+			const inputs = new Map<string, { digest: string; refs: PendingRef[] }>();
+			const scanOptions = {
+				...this.options,
+				onUnpinned(file, content, actions) {
+					inputs.set(file, {
+						digest: hash("sha256", content),
+						refs: pendingRefs(actions),
+					});
+				},
+			} satisfies ScannerOptions;
+			const results = await scanInputs(scanOptions, "edit");
 			checkParseErrors(results);
 			if (!results.length) this.logger.warn("No workflow files found.");
 			for (const scan of results) {
@@ -70,10 +93,19 @@ export class PinCommand {
 					continue;
 				}
 				data.attempted += scan.unpinnedCount;
-				pinner ??= await createPinner(this.options, this.logger);
+				if (!pinner) {
+					pinner = await createPinner(this.options, this.logger);
+					await pinner.prepare(
+						results.flatMap(({ file }) => inputs.get(file)?.refs ?? []),
+					);
+				}
 				let edits: PinResult;
 				try {
-					edits = await this.processWorkflow(pinner, scan);
+					edits = await this.processWorkflow(
+						pinner,
+						scan,
+						inputs.get(file)?.digest,
+					);
 					if (patch && edits.success)
 						patches.push(
 							workflowPatch(file, edits.originalContent, edits.updatedContent),

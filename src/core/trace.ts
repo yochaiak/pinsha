@@ -113,9 +113,11 @@ export async function traceLocal(
 ): Promise<ScanResult[]> {
 	const discovery = new RepositoryDiscovery(options.ignoreFiles);
 	const input = options.workflowsPath ?? ".github/workflows";
-	let batch = options.repository
-		? await discovery.files(options.manifests)
-		: await discovery.workflowFiles(input);
+	let batch = options.files
+		? await discovery.selectedFiles(options.files)
+		: options.repository
+			? await discovery.files(options.manifests)
+			: await discovery.workflowFiles(input);
 	const workflowRoot = posix
 		.normalize(input.replaceAll("\\", "/"))
 		.replace(/\/$/, "");
@@ -123,16 +125,19 @@ export async function traceLocal(
 		throw new Error(
 			`Local trace incomplete. More than ${bounds.files} input files.`,
 		);
-	const scanner = new WorkflowScanner(undefined, undefined, {
-		...options,
-		traceLocal: true,
-	});
 	const scheduled = new Set(batch);
 	const files = new Map<string, ScanResult>();
 	const edges = new Map<string, Edge[]>();
 	const lookups = new Map<string, Promise<string>>();
 	let count = 0;
 	for (let depth = 0; batch.length; depth++) {
+		// Explicit roots need the same manifest checks as direct selection.
+		// Nested targets are validated against the expected kind at each call.
+		const scanner = new WorkflowScanner(undefined, undefined, {
+			...options,
+			traceLocal: true,
+			requireActionManifests: depth === 0 && options.files !== undefined,
+		});
 		const pending: Call[] = [];
 		for (const source of await scanner.scanFiles(batch)) {
 			files.set(source.file, source);

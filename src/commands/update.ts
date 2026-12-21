@@ -109,8 +109,9 @@ async function preview(
 
 	const inputs = await readInputs(request, options);
 	if (!inputs.length) {
+		const scope = options.files ? "the --file selection" : "the workflow path";
 		logger.error(
-			`No matching pins for ${repository}@${from}. Check the workflow path and filters.`,
+			`No matching pins for ${repository}@${from}. Check ${scope} and filters.`,
 		);
 		return ExitCode.COMMAND_ERROR;
 	}
@@ -168,7 +169,8 @@ async function preview(
 			patches.push(workflowPatch(file, original, result.updatedContent));
 		}
 		for (const { file, original } of inputs) {
-			if (options.repository) await checkEditPath(file);
+			if (options.repository || options.files?.length)
+				await checkEditPath(file);
 			if ((await readWorkflow(file)) !== original)
 				throw new Error(
 					`Workflow changed during preview. Review ${file} and retry.`,

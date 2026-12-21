@@ -6,6 +6,49 @@ import type { Logger } from "./logger.js";
 
 const runGit = promisify(execFile);
 
+// Leave room for the executable and Windows argument quoting. Count UTF-8
+// bytes so non-ASCII refs also stay within the limit on Unix.
+const gitArgumentBudget = 24 * 1024;
+function argumentSize(value: string): number {
+	return Buffer.byteLength(value) + (value.match(/"/g)?.length ?? 0) + 3;
+}
+
+/** Keep a tag, its peeled commit and its fallback branch in one request. */
+function* patternBatches(
+	base: string[],
+	candidates: Map<string, string[]>,
+): Generator<Set<string>> {
+	const budget =
+		gitArgumentBudget - base.reduce((n, arg) => n + argumentSize(arg), 0);
+	const groups = new Map<string, Set<string>>();
+	for (const names of candidates.values()) {
+		for (const name of names) {
+			// Bare and namespace-qualified spellings can share a candidate.
+			const key = name.replace(/^refs\/(?:tags|heads)\//, "");
+			const group = groups.get(key) ?? new Set<string>();
+			group.add(name);
+			if (name.startsWith("refs/tags/")) group.add(`${name}^{}`);
+			groups.set(key, group);
+		}
+	}
+	let patterns = new Set<string>();
+	let size = 0;
+	for (const group of groups.values()) {
+		let bytes = 0;
+		for (const pattern of group) bytes += argumentSize(pattern);
+		// An individually oversized ref can still use the API fallback.
+		if (bytes > budget) continue;
+		if (size + bytes > budget) {
+			yield patterns;
+			patterns = new Set<string>();
+			size = 0;
+		}
+		for (const pattern of group) patterns.add(pattern);
+		size += bytes;
+	}
+	if (patterns.size) yield patterns;
+}
+
 export interface GitResolverOptions {
 	logger?: Logger;
 	timeout?: number;
@@ -109,58 +152,48 @@ export class GitLsRemoteResolver {
 		if (!isRepository(owner, repo)) return result;
 
 		const candidates = new Map<string, string[]>();
-		const patterns = new Set<string>();
 		for (const ref of refs) {
 			const names = refCandidates(ref, this.options.includePRRefs);
 			candidates.set(ref, names);
-			for (const name of names) {
-				patterns.add(name);
-				// Request tag objects and their peeled targets together to avoid a race
-				// if a maintainer updates a moving release tag between requests.
-				if (name.startsWith("refs/tags/")) patterns.add(`${name}^{}`);
-			}
 		}
-		if (!patterns.size) return result;
 
 		const host =
 			this.options.protocol === "ssh"
 				? "git@github.com:"
 				: "https://github.com/";
 		const remote = `${host}${owner}/${repo}.git`;
-		let output: string;
-		try {
-			const { stdout } = await runGit(
-				"git",
-				[
-					"-c",
-					"http.followRedirects=false",
-					"ls-remote",
-					"--",
-					remote,
-					...patterns,
-				],
-				{
+		const base = [
+			"-c",
+			"http.followRedirects=false",
+			"ls-remote",
+			"--",
+			remote,
+		];
+		const found = new Map<string, string>();
+		// Chunks are sequential inside the repository's existing worker.
+		for (const patterns of patternBatches(base, candidates)) {
+			let output: string;
+			try {
+				const { stdout } = await runGit("git", [...base, ...patterns], {
 					env: this.environment(),
 					timeout: this.options.timeout ?? 30000,
 					killSignal: "SIGKILL",
 					maxBuffer: this.options.maxOutputBytes ?? 50 * 1024 * 1024,
 					encoding: "utf8",
-				},
-			);
-			output = stdout;
-		} catch {
-			// stderr can contain credentials or private configuration details.
-			this.options.logger?.debug(
-				`Git lookup failed for ${owner}/${repo}. Trying the GitHub API.`,
-			);
-			return result;
-		}
-
-		const found = new Map<string, string>();
-		for (const line of output.split(/\r?\n/)) {
-			const [sha, name] = line.split("\t");
-			if (name && sha && /^[a-f0-9]{40}$/i.test(sha) && patterns.has(name)) {
-				found.set(name, sha);
+				});
+				output = stdout;
+			} catch {
+				// stderr can contain credentials or private configuration details.
+				this.options.logger?.debug(
+					`Git lookup failed for ${owner}/${repo}. Trying the GitHub API.`,
+				);
+				break;
+			}
+			for (const line of output.split(/\r?\n/)) {
+				const [sha, name] = line.split("\t");
+				if (name && sha && /^[a-f0-9]{40}$/i.test(sha) && patterns.has(name)) {
+					found.set(name, sha);
+				}
 			}
 		}
 		for (const [ref, names] of candidates) {

@@ -4,12 +4,12 @@ Use `scan` to find moving references, `pin` to replace them, and `validate` to l
 
 ## Install
 
-Use Node.js 22.12 or newer. From the root of your project, install the verified archive from [GitHub Releases](https://github.com/yochaiak/pinsha/releases/tag/v1.7.0). The executable is called `pinsha`.
+Use Node.js 22.12 or newer. From the root of your project, install the verified archive from [GitHub Releases](https://github.com/yochaiak/pinsha/releases/tag/v1.8.0). The executable is called `pinsha`.
 
 If you installed the original v1.0.0 GitHub archive, run `npm uninstall pinsha` before installing the scoped package. Both provide the same executable.
 
 ```sh
-npm install -D https://github.com/yochaiak/pinsha/releases/download/v1.7.0/yochaiak-pinsha-1.7.0.tgz
+npm install -D https://github.com/yochaiak/pinsha/releases/download/v1.8.0/yochaiak-pinsha-1.8.0.tgz
 npx pinsha --version
 ```
 
@@ -20,7 +20,7 @@ Commit `package.json` and `package-lock.json` so teammates and CI install the sa
 When the matching release appears on npm, this command installs the same package. Use the GitHub archive while registry publication is pending. [Package versions on npm](https://www.npmjs.com/package/@yochaiak/pinsha?activeTab=versions)
 
 ```sh
-npm install -D "@yochaiak/pinsha@1.7.0"
+npm install -D "@yochaiak/pinsha@1.8.0"
 ```
 
 ## First run
@@ -87,6 +87,22 @@ npx pinsha validate --repository --manifest tools/setup/action.yml \
 ```
 
 Repository discovery and explicit manifests are opt-in. `--trace-local` is available on the read-only scan and validate commands. Include a traced composite explicitly with `--manifest` before you edit it.
+
+### Review selected files
+
+Run from the checkout root and repeat `--file` to select the workflow or action files you want to review. You can use the same paths with `scan`, `pin`, `update` and `validate`.
+
+```sh
+npx pinsha scan --file .github/workflows/ci.yml --file tools/setup/action.yml
+npx pinsha pin --file .github/workflows/ci.yml --file tools/setup/action.yml \
+  --patch > pinsha.patch
+```
+
+Use `.yml` or `.yaml` paths under `.github/workflows`, or select a file named `action.yml` or `action.yaml` elsewhere in the checkout. Use checkout-relative paths with exact spelling and case. The same file is included once. Pinsha rejects selections matched by `ignoreFiles`.
+
+Use `--file` by itself to choose the scope. For repository-wide discovery use `--repository` and optional `--manifest` flags. For a custom workflow directory use `-w`. Remove custom `workflowsPath` settings and `PINSHA_WORKFLOWS_PATH` overrides before selecting individual files.
+
+`scan` and `validate` can use the selected files as starting points with `--trace-local`. To edit a local dependency with `pin` or `update`, select its file explicitly.
 
 ### Trace local action calls
 
@@ -248,7 +264,7 @@ Each selected path appears once in the report. A floating reference inside a com
 
 With `--repository`, `ignoreFiles` also matches repository-relative paths such as `.github/actions/fixtures/**` and `tools/test/action.yaml`. Workflow-relative patterns still work. Use the same scope, manifests and filters for both scans when comparing with `--baseline`.
 
-Both discovery flags are exclusive to `scan`. Use `--manifest` with `--repository`. For a single directory, use `-w` on its own. Remove custom `workflowsPath` settings and `PINSHA_WORKFLOWS_PATH` overrides before using `--repository`.
+`scan`, `pin`, `update` and `validate` accept repository discovery. Use `--manifest` with `--repository`. For a single directory, use `-w` on its own. Remove custom `workflowsPath` settings and `PINSHA_WORKFLOWS_PATH` overrides before using `--repository`.
 
 ### Environment variables
 
@@ -310,7 +326,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: yochaiak/pinsha@0c387c5b7318c9772dfc4c935c2769d81d4f44de # action/v1.7.0
+      - uses: yochaiak/pinsha@a9afa4ace5992198a85fca9ab620bd463b4b1797 # action/v1.8.0
 ```
 
 The default `workflows-path` is `.github/workflows`. Set it to another directory relative to the checkout to scan that directory. The `strict-mode` and `github-annotations` inputs default to `true`. Set `strict-mode: "false"` to report findings without failing the check. GitHub-hosted Linux, macOS and Windows runners are covered by the action's smoke tests.
@@ -413,7 +429,7 @@ jobs:
         with:
           path: candidate
           persist-credentials: false
-      - uses: yochaiak/pinsha@0c387c5b7318c9772dfc4c935c2769d81d4f44de # action/v1.7.0
+      - uses: yochaiak/pinsha@a9afa4ace5992198a85fca9ab620bd463b4b1797 # action/v1.8.0
         with:
           workspace-path: candidate
           baseline-workspace: trusted
@@ -456,7 +472,7 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - name: Install Pinsha
-        run: npm --prefix "$RUNNER_TEMP/pinsha-tool" install --ignore-scripts --no-audit https://github.com/yochaiak/pinsha/releases/download/v1.7.0/yochaiak-pinsha-1.7.0.tgz
+        run: npm --prefix "$RUNNER_TEMP/pinsha-tool" install --ignore-scripts --no-audit https://github.com/yochaiak/pinsha/releases/download/v1.8.0/yochaiak-pinsha-1.8.0.tgz
       - name: Read the trusted baseline
         working-directory: base
         run: |

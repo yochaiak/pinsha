@@ -11,23 +11,35 @@ export async function readWorkflow(file: string): Promise<string> {
 	return bytes.toString("utf8");
 }
 
-/** Detect output paths that reach an input through a directory alias. */
+function statIfPresent(file: string) {
+	return fs.stat(file).catch((error: NodeJS.ErrnoException) => {
+		if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
+	});
+}
+
+/** Protect selected inputs even when they could not be read as workflows. */
 export async function checkReportPath(
 	file: string,
 	inputs: Array<{ file: string }>,
 ): Promise<void> {
-	if (!/\.ya?ml$/i.test(file)) return;
-	const target = await fs.stat(file).catch((error: NodeJS.ErrnoException) => {
-		if (error.code !== "ENOENT") throw error;
-	});
-	if (!target) return;
+	const output = path.resolve(file);
 	const name = path.basename(file).normalize().toLowerCase();
-	for (const input of inputs) {
-		if (path.basename(input.file).normalize().toLowerCase() !== name) continue;
-		const existing = await fs.stat(input.file);
-		if (existing.dev === target.dev && existing.ino === target.ino) {
+	const candidates = inputs
+		.map((input) => path.resolve(input.file))
+		.filter((input) => path.basename(input).normalize().toLowerCase() === name);
+	if (!candidates.length) return;
+	const target = await statIfPresent(output);
+	for (const input of candidates) {
+		const existing = target && (await statIfPresent(input));
+		if (
+			input === output ||
+			(target &&
+				existing &&
+				existing.dev === target.dev &&
+				existing.ino === target.ino)
+		) {
 			throw new Error(
-				`Cannot overwrite a workflow with a scan report: ${file}`,
+				`Cannot overwrite an input file with a Pinsha report: ${file}`,
 			);
 		}
 	}

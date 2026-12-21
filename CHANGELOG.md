@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 1.8.0 · 2026-12-21
+
+- Select specific workflow and action files with repeatable `--file` flags on `scan`, `pin`, `update` and `validate`.
+- Resolve floating refs across files in batches so pin previews make fewer Git requests.
+
+[Release notes](https://github.com/yochaiak/pinsha/releases/tag/v1.8.0)
+
 ## 1.7.0 · 2026-12-21
 
 - Use repository discovery and explicit manifests with `pin`, `update` and `validate`.

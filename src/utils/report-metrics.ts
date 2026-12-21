@@ -16,9 +16,21 @@ export function actionStatus(action: GitHubAction) {
 		: "Unpinned";
 }
 
+type ScanScope = Pick<CLIOptions, "repository" | "traceLocal" | "files">;
+
+function previewHint(scope: ScanScope): string {
+	if (scope.files)
+		return "Preview with 'pinsha pin --file PATH --patch'. Repeat --file for each affected workflow or action manifest.";
+	if (scope.traceLocal)
+		return "Preview with 'pinsha pin --patch' and explicitly select the affected workflow directories or action manifests.";
+	if (scope.repository)
+		return "Preview a patch with 'pinsha pin --repository --patch' and reuse any --manifest flags.";
+	return "Preview changes with 'pinsha pin --dry-run' and review the resolved commits.";
+}
+
 export function getMetrics(
 	report: Pick<ScanReport, "results" | "totalPinned" | "totalUnpinned">,
-	scope: Pick<CLIOptions, "repository" | "traceLocal"> = {},
+	scope: ScanScope = {},
 ): ScanReport["summary"] {
 	const { results, totalUnpinned, totalPinned } = report;
 	const total = totalPinned + totalUnpinned;
@@ -40,7 +52,9 @@ export function getMetrics(
 		return {
 			pinCoverage: null,
 			recommendations: [
-				"No remote actions found. Check the workflow path and filters.",
+				scope.files
+					? "No remote actions found. Check the --file selection and filters."
+					: "No remote actions found. Check the workflow path and filters.",
 			],
 		};
 	}
@@ -54,21 +68,14 @@ export function getMetrics(
 				).length,
 			0,
 		);
-		if (totalUnpinned > dynamic) {
-			recommendations.push(
-				scope.traceLocal
-					? "Preview with 'pinsha pin --patch' and explicitly select the affected workflow directories or action manifests."
-					: scope.repository
-						? "Preview a patch with 'pinsha pin --repository --patch' and reuse any --manifest flags."
-						: "Preview changes with 'pinsha pin --dry-run' and review the resolved commits.",
-			);
-		}
+		if (totalUnpinned > dynamic) recommendations.push(previewHint(scope));
 		if (dynamic)
 			recommendations.push(
 				"Review dynamic references manually. Pinsha cannot resolve them.",
 			);
 	} else {
 		const flags = [
+			scope.files ? "--file PATH" : "",
 			scope.repository ? "--repository" : "",
 			scope.traceLocal ? "--trace-local" : "",
 		]
