@@ -118,6 +118,8 @@ Pinsha compares the current file contents with the chosen commit. The selection 
 
 `update` and `validate` accept the same selector. `scan` and `validate` can add `--trace-local` to follow local dependencies from the selected files. If no eligible files changed, all four commands complete successfully with an empty selection. Use a full working tree with locally available Git history and resolve merge conflicts before running the comparison. A missing base or unsafe selected file fails the command.
 
+For files with executable Git filters, Pinsha compares checked-out content directly with the committed file. Clear any `assume-unchanged` or `skip-worktree` flags on eligible paths before comparing.
+
 Choose one scope selector per run. To check what would run across the whole repository, keep a separate CI check using `scan --repository --trace-local --strict-mode`. Use the full matching scope when comparing scan results with `--baseline`.
 
 ### Trace local action calls
