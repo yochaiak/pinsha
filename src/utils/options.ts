@@ -1,122 +1,58 @@
-import type { CLIOptions, ConfigOptions } from "../types/index.js";
+import type { CLIOptions } from "../types/index.js";
 
 export function mergeOptions(
-	cliOptions: Partial<CLIOptions>,
-	configOptions: ConfigOptions = {},
-	envOptions: Partial<CLIOptions> = {},
+	cli: CLIOptions,
+	config: CLIOptions,
+	env: CLIOptions,
 ): CLIOptions {
-	// Precedence: CLI > ENV > Config > Defaults
-	const defaults: Partial<CLIOptions> = {
+	return {
 		workflowsPath: ".github/workflows",
 		outputFormat: "console",
-		dryRun: false,
-		verbose: false,
-		strictMode: false,
-		ignoreFiles: [],
-		excludeActions: [],
-		includeOnlyActions: [],
 		maxConcurrency: 5,
-		useGitResolverFirst: true,
 		gitProtocol: "https",
-		includePRRefs: false,
-		unsafeAllowInsecureSSL: false,
-		unsafeAllowInsecureSSH: false,
+		...config,
+		...env,
+		...cli,
 	};
-
-	// Merge with proper precedence
-	const merged = {
-		...defaults,
-		...configOptions,
-		...envOptions,
-		...cliOptions,
-	};
-
-	// Handle --no-git-resolver flag (Commander.js sets gitResolver: false)
-	if ("gitResolver" in cliOptions && cliOptions.gitResolver === false) {
-		merged.useGitResolverFirst = false;
-	}
-
-	// Handle array merging (don't concatenate, use most specific)
-	if (cliOptions.ignoreFiles?.length) {
-		merged.ignoreFiles = cliOptions.ignoreFiles;
-	} else if (envOptions.ignoreFiles?.length) {
-		merged.ignoreFiles = envOptions.ignoreFiles;
-	} else if (configOptions.ignoreFiles?.length) {
-		merged.ignoreFiles = configOptions.ignoreFiles;
-	}
-
-	if (cliOptions.excludeActions?.length) {
-		merged.excludeActions = cliOptions.excludeActions;
-	} else if (envOptions.excludeActions?.length) {
-		merged.excludeActions = envOptions.excludeActions;
-	} else if (configOptions.excludeActions?.length) {
-		merged.excludeActions = configOptions.excludeActions;
-	}
-
-	if (cliOptions.includeOnlyActions?.length) {
-		merged.includeOnlyActions = cliOptions.includeOnlyActions;
-	} else if (envOptions.includeOnlyActions?.length) {
-		merged.includeOnlyActions = envOptions.includeOnlyActions;
-	} else if (configOptions.includeOnlyActions?.length) {
-		merged.includeOnlyActions = configOptions.includeOnlyActions;
-	}
-
-	return merged as CLIOptions;
 }
 
-export function getEnvOptions(): Partial<CLIOptions> {
-	const env: Partial<CLIOptions> = {};
+function booleanEnv(name: string, raw: string): boolean {
+	if (raw === "true") return true;
+	if (raw === "false") return false;
+	throw new Error(`${name} must be true or false`);
+}
 
-	if (process.env.GITHUB_TOKEN) {
-		env.githubToken = process.env.GITHUB_TOKEN;
+export function getEnvOptions(env = process.env): CLIOptions {
+	const options: CLIOptions = {};
+	const token = env.PINSHA_GITHUB_TOKEN || env.GITHUB_TOKEN;
+	if (token) options.githubToken = token;
+	if (env.PINSHA_WORKFLOWS_PATH)
+		options.workflowsPath = env.PINSHA_WORKFLOWS_PATH;
+	if (env.PINSHA_OUTPUT_FORMAT)
+		options.outputFormat = env.PINSHA_OUTPUT_FORMAT as NonNullable<
+			CLIOptions["outputFormat"]
+		>;
+	if (env.PINSHA_MAX_CONCURRENCY)
+		options.maxConcurrency = Number(env.PINSHA_MAX_CONCURRENCY);
+	if (env.PINSHA_GIT_PROTOCOL)
+		options.gitProtocol = env.PINSHA_GIT_PROTOCOL as "https" | "ssh";
+	if (env.PINSHA_SSH_KEY_PATH) options.sshKeyPath = env.PINSHA_SSH_KEY_PATH;
+	if (env.PINSHA_KNOWN_HOSTS_PATH)
+		options.knownHostsPath = env.PINSHA_KNOWN_HOSTS_PATH;
+	const bools = {
+		PINSHA_STRICT_MODE: "strictMode",
+		PINSHA_DRY_RUN: "dryRun",
+		PINSHA_VERBOSE: "verbose",
+		PINSHA_INCLUDE_PR_REFS: "includePRRefs",
+	} as const;
+	for (const [name, key] of Object.entries(bools)) {
+		const raw = env[name];
+		if (raw) options[key] = booleanEnv(name, raw);
 	}
-
-	if (process.env.PINSHA_WORKFLOWS_PATH) {
-		env.workflowsPath = process.env.PINSHA_WORKFLOWS_PATH;
-	}
-
-	if (process.env.PINSHA_VERBOSE === "true") {
-		env.verbose = true;
-	}
-
-	if (process.env.PINSHA_STRICT_MODE === "true") {
-		env.strictMode = true;
-	}
-
-	if (process.env.PINSHA_DRY_RUN === "true") {
-		env.dryRun = true;
-	}
-
-	if (process.env.PINSHA_MAX_CONCURRENCY) {
-		const concurrency = parseInt(process.env.PINSHA_MAX_CONCURRENCY, 10);
-		if (!isNaN(concurrency) && concurrency > 0) {
-			env.maxConcurrency = concurrency;
-		}
-	}
-
-	// Git resolver environment variables
-	if (
-		process.env.PINSHA_GIT_PROTOCOL === "ssh" ||
-		process.env.PINSHA_GIT_PROTOCOL === "https"
-	) {
-		env.gitProtocol = process.env.PINSHA_GIT_PROTOCOL as "ssh" | "https";
-	}
-
-	if (process.env.PINSHA_SSH_KEY_PATH) {
-		env.sshKeyPath = process.env.PINSHA_SSH_KEY_PATH;
-	}
-
-	if (process.env.PINSHA_KNOWN_HOSTS_PATH) {
-		env.knownHostsPath = process.env.PINSHA_KNOWN_HOSTS_PATH;
-	}
-
-	if (process.env.PINSHA_INCLUDE_PR_REFS === "true") {
-		env.includePRRefs = true;
-	}
-
-	if (process.env.PINSHA_NO_GIT_RESOLVER === "true") {
-		env.useGitResolverFirst = false;
-	}
-
-	return env;
+	if (env.PINSHA_NO_GIT_RESOLVER)
+		options.useGitResolverFirst = !booleanEnv(
+			"PINSHA_NO_GIT_RESOLVER",
+			env.PINSHA_NO_GIT_RESOLVER,
+		);
+	return options;
 }

@@ -1,0 +1,83 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { setupCLI } from "./cli.js";
+import { initCommand } from "./commands/init.js";
+import { pinCommand } from "./commands/pin.js";
+import { scanCommand } from "./commands/scan.js";
+import { validateCommand } from "./commands/validate.js";
+
+vi.mock("./commands/init.js", () => ({ initCommand: vi.fn() }));
+vi.mock("./commands/scan.js", () => ({ scanCommand: vi.fn() }));
+vi.mock("./commands/validate.js", () => ({ validateCommand: vi.fn() }));
+vi.mock("./commands/pin.js", () => ({ pinCommand: vi.fn() }));
+
+async function run(...args: string[]) {
+	const cmd = await setupCLI();
+	await cmd.parseAsync(args, { from: "user" });
+}
+
+describe("command dispatch", () => {
+	beforeEach(() => vi.clearAllMocks());
+	it("passes through explicitly supplied global options on either side of fix", async () => {
+		await run(
+			"--max-concurrency",
+			"8",
+			"fix",
+			"--git-protocol",
+			"ssh",
+			"--ssh-key-path",
+			"key",
+			"--known-hosts-path",
+			"hosts",
+			"--include-pr-refs",
+			"--unsafe-allow-insecure-ssl",
+			"--unsafe-allow-insecure-ssh",
+			"--no-git-resolver",
+			"-d",
+		);
+		expect(pinCommand).toHaveBeenCalledWith(
+			expect.objectContaining({
+				maxConcurrency: 8,
+				gitProtocol: "ssh",
+				sshKeyPath: "key",
+				knownHostsPath: "hosts",
+				includePRRefs: true,
+				unsafeAllowInsecureSSL: true,
+				unsafeAllowInsecureSSH: true,
+				useGitResolverFirst: false,
+				dryRun: true,
+			}),
+		);
+	});
+	it("propagates strict mode and scan format", async () => {
+		await run("scan", "--strict-mode", "-o", "markdown", "-f", "report.md");
+		expect(scanCommand).toHaveBeenCalledWith(
+			expect.objectContaining({
+				outputFormat: "markdown",
+				outputFile: "report.md",
+				strictMode: true,
+			}),
+		);
+	});
+	it("supports filters on validate", async () => {
+		await run(
+			"validate",
+			"--exclude-actions",
+			"foo/*",
+			"bar/*",
+			"--include-only-actions",
+			"*/setup",
+			"-v",
+		);
+		expect(validateCommand).toHaveBeenCalledWith(
+			expect.objectContaining({
+				excludeActions: ["foo/*", "bar/*"],
+				includeOnlyActions: ["*/setup"],
+				verbose: true,
+			}),
+		);
+	});
+	it("initializes YAML by default", async () => {
+		await run("init");
+		expect(initCommand).toHaveBeenCalledWith("yaml");
+	});
+});

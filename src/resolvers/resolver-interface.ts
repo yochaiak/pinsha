@@ -1,598 +1,180 @@
-/**
- * Unified Resolver Interface
- * Single boundary for all ref→SHA resolution with deterministic behavior
- */
-
 import { retry } from "@octokit/plugin-retry";
 import { throttling } from "@octokit/plugin-throttling";
 import { Octokit } from "@octokit/rest";
-import { getResolutionKey } from "../utils/action-key.js";
-import type { GitResolver } from "../utils/git-resolver.js";
-import { sanitizeToken } from "../utils/sanitize";
-import { TTLCache } from "../utils/ttl-cache.js";
+import { getResolutionKey, isRepository } from "../utils/action-key.js";
+import {
+	GitLsRemoteResolver,
+	type GitResolverOptions,
+	refCandidates,
+} from "../utils/git-resolver.js";
 
-/**
- * Typed error codes for resolution failures
- */
-export enum ResolverErrorCode {
-	NOT_FOUND = "NOT_FOUND",
-	FORBIDDEN = "FORBIDDEN",
-	RATE_LIMITED = "RATE_LIMITED",
-	INVALID_REF = "INVALID_REF",
-	NETWORK_ERROR = "NETWORK_ERROR",
-	TIMEOUT = "TIMEOUT",
-	INTERNAL_ERROR = "INTERNAL_ERROR",
+const noop = () => {};
+const GitHub = Octokit.plugin(throttling, retry);
+const FULL_SHA = /^[a-f0-9]{40}$/i;
+
+interface ResolverOptions extends GitResolverOptions {
+	useGitResolverFirst?: boolean;
 }
 
-/**
- * Structured error with actionable hints
- */
-export class ResolverError extends Error {
-	constructor(
-		public code: ResolverErrorCode,
-		public override message: string,
-		public hint?: string,
-		public override cause?: Error,
-	) {
-		super(message);
-		this.name = "ResolverError";
-	}
-
-	/**
-	 * Generate user-friendly error message with hint
-	 */
-	toUserMessage(): string {
-		const parts = [this.message];
-		if (this.hint) {
-			parts.push(`Hint: ${this.hint}`);
-		}
-		return parts.join("\n");
-	}
-
-	/**
-	 * Safe error for logging (no secrets)
-	 */
-	toSafeError(): { code: string; message: string; hint?: string } {
-		const safeError: { code: string; message: string; hint?: string } = {
-			code: this.code,
-			message: sanitizeToken(this.message),
-		};
-		if (this.hint !== undefined) {
-			safeError.hint = this.hint;
-		}
-		return safeError;
-	}
+function statusOf(error: unknown): number | undefined {
+	return error &&
+		typeof error === "object" &&
+		"status" in error &&
+		typeof error.status === "number"
+		? error.status
+		: undefined;
 }
 
-/**
- * Resolution request
- */
-export interface ResolveRequest {
-	owner: string;
-	repo: string;
-	ref: string;
-	host?: string; // For GHE support
+function requestOptions() {
+	return { signal: AbortSignal.timeout(30_000), redirect: "error" as const };
 }
 
-/**
- * Resolution response
- */
-export interface ResolveResponse {
-	sha: string;
-	ref: string;
-	owner: string;
-	repo: string;
-	cached: boolean;
-	resolvedBy: "http" | "git" | "cache";
-}
-
-/**
- * Resolver options
- */
-export interface ResolverOptions {
-	githubToken?: string;
-	baseUrl?: string; // GHE support
-	gitResolver?: GitResolver;
-	useGitFirst?: boolean;
-	maxRetries?: number;
-	maxConcurrency?: number;
-	positiveTTL?: number; // Success cache TTL (ms)
-	negativeTTL?: number; // Failure cache TTL (ms)
-	logger?: ResolverLogger;
-}
-
-/**
- * Resolver logger interface
- */
-export interface ResolverLogger {
-	debug(message: string, context?: Record<string, any>): void;
-	info(message: string, context?: Record<string, any>): void;
-	warn(message: string, context?: Record<string, any>): void;
-	error(message: string, error?: Error): void;
-}
-
-/**
- * Resolver metrics
- */
-export interface ResolverMetrics {
-	totalRequests: number;
-	cacheHits: number;
-	cacheMisses: number;
-	httpResolutions: number;
-	gitResolutions: number;
-	failures: number;
-	rateLimitHits: number;
-	averageLatencyMs: number;
-}
-
-/**
- * Unified Resolver Implementation
- * Pure, idempotent, no side effects
- */
+/** A single invocation always resolves the same ref to the same commit, even across files. */
 export class Resolver {
-	private octokit?: Octokit;
-	private gitResolver: GitResolver | undefined;
-	private positiveCache: TTLCache<string, string>;
-	private negativeCache: TTLCache<string, boolean>;
-	private metrics: ResolverMetrics;
-	private logger: ResolverLogger;
+	private readonly api: Octokit;
+	private readonly git?: GitLsRemoteResolver;
+	private readonly resolutions = new Map<string, string | null>();
 
-	constructor(private options: ResolverOptions = {}) {
-		// Initialize Octokit with throttling and retry
-		if (options.githubToken) {
-			const OctokitWithPlugins = Octokit.plugin(throttling, retry);
-			this.octokit = new OctokitWithPlugins({
-				auth: options.githubToken,
-				baseUrl: options.baseUrl || "https://api.github.com",
-				throttle: {
-					onRateLimit: (retryAfter, _options, _octokit, retryCount) => {
-						this.metrics.rateLimitHits++;
-						this.logger.warn(
-							`Rate limit hit, retrying after ${retryAfter}s (attempt ${retryCount})`,
-						);
-						return retryCount < 3;
-					},
-					onSecondaryRateLimit: (retryAfter, _options, _octokit, retryCount) => {
-						this.logger.warn(
-							`Secondary rate limit hit, retrying after ${retryAfter}s`,
-						);
-						return retryCount < 2;
-					},
-				},
-				retry: {
-					doNotRetry: ["429"], // Let throttling handle rate limits
-					retries: options.maxRetries ?? 3,
-				},
-			});
+	constructor(private readonly options: ResolverOptions = {}) {
+		if (options.useGitResolverFirst !== false) {
+			this.git = new GitLsRemoteResolver(options);
 		}
-
-		this.gitResolver = options.gitResolver;
-
-		// Initialize caches
-		this.positiveCache = new TTLCache<string, string>({
-			ttl: options.positiveTTL ?? 5 * 60 * 1000, // 5 minutes
-			maxAge: (options.positiveTTL ?? 5 * 60 * 1000) * 2,
-			maxSize: 1000,
-		});
-
-		this.negativeCache = new TTLCache<string, boolean>({
-			ttl: options.negativeTTL ?? 30 * 1000, // 30 seconds
-			maxAge: (options.negativeTTL ?? 30 * 1000) * 2,
-			maxSize: 500,
-		});
-
-		// Initialize metrics
-		this.metrics = {
-			totalRequests: 0,
-			cacheHits: 0,
-			cacheMisses: 0,
-			httpResolutions: 0,
-			gitResolutions: 0,
-			failures: 0,
-			rateLimitHits: 0,
-			averageLatencyMs: 0,
+		const rateLimited = (retryAfter: number) => {
+			options.logger?.warn(
+				`GitHub API rate limit reached. Retry in ${retryAfter}s.`,
+			);
+			return false;
 		};
-
-		// Logger with defaults
-		this.logger = options.logger ?? {
-			debug: () => {},
-			info: () => {},
-			warn: console.warn.bind(console),
-			error: console.error.bind(console),
-		};
+		this.api = new GitHub({
+			auth: options.githubToken,
+			// Missing tags (e.g. when checking a branch) are expected. Avoid
+			// logging request data or printing a raw error for a successful pin.
+			log: { debug: noop, info: noop, warn: noop, error: noop },
+			throttle: {
+				onRateLimit: rateLimited,
+				onSecondaryRateLimit: rateLimited,
+			},
+			retry: {
+				doNotRetry: [400, 401, 403, 404, 410, 422, 429, 451],
+				retries: 2,
+			},
+		});
 	}
 
-	/**
-	 * Resolve a single ref to SHA
-	 * Pure function - no file writes, no side effects
-	 */
-	async resolve(request: ResolveRequest): Promise<ResolveResponse | null> {
-		const startTime = Date.now();
-		this.metrics.totalRequests++;
-
-		const { owner, repo, ref, host } = request;
-		const key = getResolutionKey(owner, repo, ref, host);
-
-		// Check positive cache
-		const cached = this.positiveCache.get(key);
-		if (cached !== undefined) {
-			this.metrics.cacheHits++;
-			this.updateLatency(Date.now() - startTime);
-			return {
-				sha: cached,
-				ref,
-				owner,
-				repo,
-				cached: true,
-				resolvedBy: "cache",
-			};
-		}
-
-		// Check negative cache
-		if (this.negativeCache.get(key) !== undefined) {
-			this.metrics.cacheHits++;
-			this.updateLatency(Date.now() - startTime);
-			return null;
-		}
-
-		this.metrics.cacheMisses++;
-
-		// Try resolution strategies
-		try {
-			let sha: string | null = null;
-			let resolvedBy: "http" | "git" = "http";
-
-			// Choose strategy order based on options
-			if (this.options.useGitFirst && this.gitResolver) {
-				sha = await this.resolveViaGit(owner, repo, ref);
-				if (sha) {
-					resolvedBy = "git";
-					this.metrics.gitResolutions++;
-				}
-			}
-
-			// Try HTTP if git failed or not tried
-			if (!sha && this.octokit) {
-				sha = await this.resolveViaHttp(owner, repo, ref);
-				if (sha) {
-					resolvedBy = "http";
-					this.metrics.httpResolutions++;
-				}
-			}
-
-			// Try git as fallback if HTTP failed
-			if (!sha && !this.options.useGitFirst && this.gitResolver) {
-				sha = await this.resolveViaGit(owner, repo, ref);
-				if (sha) {
-					resolvedBy = "git";
-					this.metrics.gitResolutions++;
-				}
-			}
-
-			if (sha) {
-				// Cache positive result
-				this.positiveCache.set(key, sha);
-				this.updateLatency(Date.now() - startTime);
-				return {
-					sha,
-					ref,
-					owner,
-					repo,
-					cached: false,
-					resolvedBy,
-				};
-			}
-
-			// Cache negative result
-			this.negativeCache.set(key, true);
-			this.metrics.failures++;
-			this.updateLatency(Date.now() - startTime);
-			return null;
-		} catch (error) {
-			// Cache negative result on error
-			this.negativeCache.set(key, true);
-			this.metrics.failures++;
-			this.updateLatency(Date.now() - startTime);
-			throw this.normalizeError(error as Error, owner, repo, ref);
-		}
-	}
-
-	/**
-	 * Batch resolve multiple refs for the same repo
-	 */
+	/** Called once per repository by the bounded worker pool. */
 	async resolveBatch(
 		owner: string,
 		repo: string,
 		refs: string[],
-	): Promise<Map<string, ResolveResponse>> {
-		const results = new Map<string, ResolveResponse>();
-		const uncached: string[] = [];
+	): Promise<Map<string, { sha: string }>> {
+		const resolved = new Map<string, { sha: string }>();
+		if (!isRepository(owner, repo)) return resolved;
 
-		// Check caches first
-		for (const ref of refs) {
+		const pending = new Map<string, string>();
+		for (const ref of new Set(refs)) {
+			if (!refCandidates(ref, this.options.includePRRefs).length) continue;
 			const key = getResolutionKey(owner, repo, ref);
-			const cached = this.positiveCache.get(key);
-			if (cached !== undefined) {
-				results.set(ref, {
-					sha: cached,
-					ref,
-					owner,
-					repo,
-					cached: true,
-					resolvedBy: "cache",
-				});
-				this.metrics.cacheHits++;
-			} else if (this.negativeCache.get(key) === undefined) {
-				uncached.push(ref);
+			const cached = this.resolutions.get(key);
+			if (cached === undefined) pending.set(ref, key);
+			else if (cached) resolved.set(ref, { sha: cached });
+		}
+		if (!pending.size) return resolved;
+
+		const gitResults = await this.git?.resolveBatch(owner, repo, [
+			...pending.keys(),
+		]);
+		// Keep fallbacks sequential within each worker so their combined concurrency
+		// never exceeds the configured repository limit.
+		for (const [ref, key] of pending) {
+			const sha =
+				gitResults?.get(ref) ?? (await this.resolveViaApi(owner, repo, ref));
+			if (sha && FULL_SHA.test(sha)) {
+				this.resolutions.set(key, sha);
+				resolved.set(ref, { sha });
+			} else {
+				this.resolutions.set(key, null);
 			}
 		}
-
-		// Resolve uncached refs
-		if (uncached.length > 0) {
-			// Use Promise.allSettled for concurrent resolution
-			const promises = uncached.map((ref) =>
-				this.resolve({ owner, repo, ref }),
-			);
-			const settled = await Promise.allSettled(promises);
-
-			for (let i = 0; i < uncached.length; i++) {
-				const result = settled[i];
-				const ref = uncached[i];
-				if (result && ref && result.status === "fulfilled" && result.value) {
-					results.set(ref, result.value);
-				}
-			}
-		}
-
-		return results;
+		return resolved;
 	}
 
-	/**
-	 * Resolve via GitHub API
-	 */
-	private async resolveViaHttp(
+	private async resolveViaApi(
 		owner: string,
 		repo: string,
 		ref: string,
 	): Promise<string | null> {
-		if (!this.octokit) {
-			return null;
-		}
-
 		try {
-			// Try to get commit
-			const { data } = await this.octokit.repos.getCommit({
-				owner,
-				repo,
-				ref,
-			});
-			return data.sha;
-		} catch (error: any) {
-			// Try as tag
-			if (error.status === 404) {
+			if (ref === "HEAD") {
+				const { data } = await this.api.repos.getCommit({
+					owner,
+					repo,
+					ref,
+					request: requestOptions(),
+				});
+				return data.sha;
+			}
+			for (const name of refCandidates(ref, this.options.includePRRefs)) {
+				let reference: { type: string; sha: string };
 				try {
-					const { data } = await this.octokit.git.getRef({
+					const { data } = await this.api.git.getRef({
 						owner,
 						repo,
-						ref: `tags/${ref}`,
+						ref: name.slice("refs/".length),
+						request: requestOptions(),
 					});
-					return data.object.sha;
-				} catch {
-					// Tag not found either
+					if (data.ref !== name) return null;
+					reference = data.object;
+				} catch (error) {
+					// A missing tag permits a branch lookup. A failed request does not.
+					if (statusOf(error) === 404) continue;
+					throw error;
 				}
+
+				// Peel nested annotated tags by object ID, never by the mutable ref.
+				for (let depth = 0; depth < 10 && reference.type === "tag"; depth++) {
+					if (!FULL_SHA.test(reference.sha)) return null;
+					const { data } = await this.api.git.getTag({
+						owner,
+						repo,
+						tag_sha: reference.sha,
+						request: requestOptions(),
+					});
+					reference = data.object;
+				}
+				return reference.type === "commit" ? reference.sha : null;
 			}
-			this.logger.debug(`HTTP resolution failed for ${owner}/${repo}@${ref}`, {
-				error: error.message,
-			});
-			return null;
-		}
-	}
-
-	/**
-	 * Resolve via git ls-remote
-	 */
-	private async resolveViaGit(
-		owner: string,
-		repo: string,
-		ref: string,
-	): Promise<string | null> {
-		if (!this.gitResolver) {
-			return null;
-		}
-
-		try {
-			return await this.gitResolver.resolveRef(owner, repo, ref);
 		} catch (error) {
-			this.logger.debug(`Git resolution failed for ${owner}/${repo}@${ref}`, {
-				error: (error as Error).message,
-			});
-			return null;
+			this.options.logger?.debug(
+				`GitHub API lookup failed for ${owner}/${repo}@${ref} (${statusOf(error) ?? "network error"}).`,
+			);
 		}
+		return null;
 	}
 
-	/**
-	 * Normalize errors into structured ResolverError
-	 */
-	private normalizeError(
-		error: Error,
+	/** ls-remote lists named refs, so historical commits need an exact API lookup. */
+	async validateSha(
 		owner: string,
 		repo: string,
-		ref: string,
-	): ResolverError {
-		const context = `${owner}/${repo}@${ref}`;
-
-		// GitHub API errors
-		if ("status" in error) {
-			const status = (error as any).status;
-			switch (status) {
-				case 404:
-					return new ResolverError(
-						ResolverErrorCode.NOT_FOUND,
-						`Repository or ref not found: ${context}`,
-						"Check that the repository exists and the ref is valid",
-						error,
-					);
-				case 403:
-					return new ResolverError(
-						ResolverErrorCode.FORBIDDEN,
-						`Access forbidden: ${context}`,
-						"Check your GitHub token permissions",
-						error,
-					);
-				case 429:
-					return new ResolverError(
-						ResolverErrorCode.RATE_LIMITED,
-						`Rate limit exceeded for ${context}`,
-						"Wait for rate limit reset or use a different token",
-						error,
-					);
-				default:
-					return new ResolverError(
-						ResolverErrorCode.NETWORK_ERROR,
-						`HTTP error ${status}: ${context}`,
-						undefined,
-						error,
-					);
-			}
-		}
-
-		// Network errors
-		if (
-			error.message.includes("ENOTFOUND") ||
-			error.message.includes("ECONNREFUSED")
-		) {
-			return new ResolverError(
-				ResolverErrorCode.NETWORK_ERROR,
-				`Network error resolving ${context}`,
-				"Check your internet connection and GitHub API access",
-				error,
+		sha: string,
+	): Promise<boolean> {
+		if (!isRepository(owner, repo) || !FULL_SHA.test(sha)) return false;
+		try {
+			const { data } = await this.api.git.getCommit({
+				owner,
+				repo,
+				commit_sha: sha.toLowerCase(),
+				request: requestOptions(),
+			});
+			return data.sha.toLowerCase() === sha.toLowerCase();
+		} catch (error) {
+			this.options.logger?.debug(
+				`GitHub API validation failed for ${owner}/${repo}@${sha} (${statusOf(error) ?? "network error"}).`,
 			);
-		}
-
-		// Timeout
-		if (error.message.includes("timeout")) {
-			return new ResolverError(
-				ResolverErrorCode.TIMEOUT,
-				`Timeout resolving ${context}`,
-				"The operation took too long. Try again later.",
-				error,
-			);
-		}
-
-		// Default
-		return new ResolverError(
-			ResolverErrorCode.INTERNAL_ERROR,
-			`Failed to resolve ${context}: ${error.message}`,
-			undefined,
-			error,
-		);
-	}
-
-	/**
-	 * Update average latency metric
-	 */
-	private updateLatency(latencyMs: number): void {
-		const total = this.metrics.totalRequests;
-		const current = this.metrics.averageLatencyMs;
-		this.metrics.averageLatencyMs = (current * (total - 1) + latencyMs) / total;
-	}
-
-	/**
-	 * Get current metrics
-	 */
-	getMetrics(): ResolverMetrics {
-		return { ...this.metrics };
-	}
-
-	/**
-	 * Validate that a SHA exists in the repository
-	 * @returns true if SHA exists, false otherwise
-	 */
-	async validateSha(owner: string, repo: string, sha: string): Promise<boolean> {
-		// Only validate full 40-char SHAs
-		if (!/^[a-f0-9]{40}$/i.test(sha)) {
 			return false;
 		}
-
-		const key = `validate:${owner}/${repo}@${sha}`;
-		
-		// Check cache first
-		if (this.positiveCache.get(key) !== undefined) {
-			return true;
-		}
-
-		try {
-			if (this.gitResolver) {
-				// Try git first if available
-				const result = await this.gitResolver.resolveRef(owner, repo, sha);
-				if (result === sha) {
-					this.positiveCache.set(key, sha); // Cache using default TTL
-					return true;
-				}
-			}
-
-			if (this.octokit) {
-				// Try API
-				const { data } = await this.octokit.git.getCommit({
-					owner,
-					repo,
-					commit_sha: sha,
-				});
-				if (data.sha === sha) {
-					this.positiveCache.set(key, sha); // Cache using default TTL
-					return true;
-				}
-			}
-		} catch (error) {
-			this.logger.debug(`SHA validation failed for ${owner}/${repo}@${sha}`);
-		}
-
-		return false;
 	}
 
-	/**
-	 * Clear all caches
-	 */
 	clearCaches(): void {
-		this.positiveCache.destroy();
-		this.negativeCache.destroy();
-	}
-
-	/**
-	 * Test resolver connectivity
-	 */
-	async testConnectivity(): Promise<{
-		http: boolean;
-		git: boolean;
-		errors: string[];
-	}> {
-		const errors: string[] = [];
-		let httpOk = false;
-		let gitOk = false;
-
-		// Test HTTP
-		if (this.octokit) {
-			try {
-				await this.octokit.repos.get({
-					owner: "actions",
-					repo: "checkout",
-				});
-				httpOk = true;
-			} catch (error) {
-				errors.push(`HTTP test failed: ${(error as Error).message}`);
-			}
-		}
-
-		// Test Git
-		if (this.gitResolver) {
-			try {
-				await this.gitResolver.resolveRef("actions", "checkout", "main");
-				gitOk = true;
-			} catch (error) {
-				errors.push(`Git test failed: ${(error as Error).message}`);
-			}
-		}
-
-		return { http: httpOk, git: gitOk, errors };
+		this.resolutions.clear();
 	}
 }

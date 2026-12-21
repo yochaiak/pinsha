@@ -12,8 +12,7 @@ export interface ScanCommandResult extends CommandResult {
 		totalActions: number;
 		totalUnpinned: number;
 		totalPinned: number;
-		totalVulnerable: number;
-		securityScore: number;
+		pinCoverage: number | null;
 	};
 }
 
@@ -36,19 +35,14 @@ export interface PinCommandResult extends CommandResult {
 export interface ValidateCommandResult extends CommandResult {
 	data: {
 		valid: number;
+		skipped: number;
 		unpinned: number;
 		invalid: number;
 		offenders: Array<{
 			file: string;
 			action: string;
+			line: number;
 			issue: "unpinned" | "invalid";
 		}>;
-	};
-}
-
-export interface InitCommandResult extends CommandResult {
-	data: {
-		configPath: string;
-		format: "json" | "yaml";
 	};
 }

@@ -1,0 +1,12 @@
+{
+	"extends": "./tsconfig.json",
+	"exclude": [
+		"node_modules",
+		"dist",
+		"coverage",
+		"src/**/*.test.ts",
+		"src/**/*.spec.ts",
+		"src/**/__tests__/**",
+		"src/playground"
+	]
+}

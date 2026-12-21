@@ -1,167 +1,217 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import * as fs from "node:fs/promises";
-import * as path from "node:path";
-import { PinCommand } from "./pin.js";
-import type { CLIOptions } from "../types/index.js";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Resolver } from "../resolvers/resolver-interface.js";
+import { PinCommand, pinCommand } from "./pin.js";
 
-describe("PinCommand", () => {
-	const fixturesPath = path.join(process.cwd(), "tests/fixtures/workflows");
-	const tempPath = path.join(process.cwd(), "tests/temp");
-	
+const SHA = "f".repeat(40);
+const workflow = `jobs:
+  build:
+    steps:
+      - uses: 'org/tool/subpath@v1' # keep me
+      - uses: other/tool@main
+      - uses: org/existing@${SHA}
+      - uses: ./local
+      - uses: docker://alpine:latest
+`;
+const resolved = new Map([
+	["v1", { sha: SHA }],
+	["main", { sha: SHA }],
+]);
+
+describe("pin", () => {
+	let workflowsPath: string;
+	let file: string;
+	const savedExitCode = process.exitCode;
+
 	beforeEach(async () => {
-		// Create temp directory and copy fixtures
-		await fs.mkdir(tempPath, { recursive: true });
-		await fs.cp(fixturesPath, tempPath, { recursive: true });
+		workflowsPath = await fs.mkdtemp(join(tmpdir(), "pinsha-pin-"));
+		file = join(workflowsPath, "ci.yml");
+		await fs.writeFile(file, workflow);
+		vi.spyOn(Resolver.prototype, "resolveBatch").mockResolvedValue(resolved);
+		vi.spyOn(console, "log").mockImplementation(() => {});
+		vi.spyOn(console, "error").mockImplementation(() => {});
 	});
 
 	afterEach(async () => {
-		// Clean up temp directory
-		await fs.rm(tempPath, { recursive: true, force: true });
+		process.exitCode = savedExitCode;
+		vi.restoreAllMocks();
+		await fs.rm(workflowsPath, { recursive: true, force: true });
 	});
 
-	describe("smoke tests", () => {
-		it("should run in dry-run mode without modifying files", async () => {
-			const unpinnedFile = path.join(tempPath, "unpinned.yml");
-			const originalContent = await fs.readFile(unpinnedFile, "utf-8");
-
-			const options: CLIOptions = {
-				workflowsPath: tempPath,
-				dryRun: true,
-				verbose: false,
-			};
-
-			const command = new PinCommand(options);
-			const result = await command.execute();
-
-			// Check file wasn't modified
-			const afterContent = await fs.readFile(unpinnedFile, "utf-8");
-			expect(afterContent).toBe(originalContent);
-
-			// Should still report what would be pinned
-			expect(result.success).toBe(true);
+	it("previews exact refs with subpaths and source lines without writing", async () => {
+		const result = await new PinCommand({
+			workflowsPath,
+			dryRun: true,
+		}).execute();
+		expect(result).toMatchObject({
+			exitCode: 0,
+			success: true,
+			data: { pinned: 2, skipped: 3, failed: 0 },
 		});
+		expect(console.log).toHaveBeenCalledWith(
+			expect.stringContaining(
+				`ci.yml:4  org/tool/subpath@v1 → org/tool/subpath@${SHA}`,
+			),
+		);
+		expect(console.log).toHaveBeenCalledWith(
+			expect.stringContaining("[DRY RUN] Would pin 2"),
+		);
+		expect(await fs.readFile(file, "utf8")).toBe(workflow);
+	});
 
-		it("should skip already pinned actions", async () => {
-			const options: CLIOptions = {
-				workflowsPath: tempPath,
-				dryRun: true,
-				verbose: false,
-				includeOnlyActions: ["actions/checkout"],
-			};
+	it("rewrites only matching refs, honoring exclusions, comments, and file permissions", async () => {
+		await fs.chmod(file, 0o640);
+		const result = await new PinCommand({
+			workflowsPath,
+			verbose: true,
+			excludeActions: ["other/*"],
+		}).execute();
+		expect(result).toMatchObject({ success: true, data: { pinned: 1 } });
+		expect(Resolver.prototype.resolveBatch).toHaveBeenCalledExactlyOnceWith(
+			"org",
+			"tool",
+			["v1"],
+		);
+		expect(await fs.readFile(file, "utf8")).toBe(
+			workflow.replace("@v1", `@${SHA}`),
+		);
+		if (process.platform !== "win32")
+			expect((await fs.stat(file)).mode & 0o777).toBe(0o640);
+	});
 
-			// Mock the resolver to return a known SHA
-			const command = new PinCommand(options);
-			const result = await command.execute();
+	it("avoids all resolver calls when the selected actions are pinned", async () => {
+		await pinCommand({ workflowsPath, includeOnlyActions: ["org/existing"] });
+		expect(process.exitCode).toBe(0);
+		expect(Resolver.prototype.resolveBatch).not.toHaveBeenCalled();
+		expect(await fs.readFile(file, "utf8")).toBe(workflow);
+	});
 
-			expect(result.success).toBe(true);
-			expect(result.data.skipped).toBeGreaterThanOrEqual(0);
+	it("does not touch a file twice", async () => {
+		await pinCommand({ workflowsPath });
+		const pinned = await fs.readFile(file, "utf8");
+		expect(pinned).toBe(
+			workflow.replace("@v1", `@${SHA}`).replace("@main", `@${SHA}`),
+		);
+		vi.mocked(Resolver.prototype.resolveBatch).mockClear();
+		await pinCommand({ workflowsPath });
+		expect(Resolver.prototype.resolveBatch).not.toHaveBeenCalled();
+		expect(await fs.readFile(file, "utf8")).toBe(pinned);
+	});
+
+	it("checks all YAML before editing any files", async () => {
+		await fs.writeFile(join(workflowsPath, "broken.yml"), "jobs: [\n");
+		const result = await new PinCommand({ workflowsPath }).execute();
+		expect(result).toMatchObject({ success: false, exitCode: 1 });
+		expect(result.error).toContain("broken.yml");
+		expect(Resolver.prototype.resolveBatch).not.toHaveBeenCalled();
+		expect(await fs.readFile(file, "utf8")).toBe(workflow);
+	});
+
+	it("fails a dry run when no refs resolve", async () => {
+		vi.mocked(Resolver.prototype.resolveBatch).mockResolvedValue(new Map());
+		const result = await new PinCommand({
+			workflowsPath,
+			dryRun: true,
+		}).execute();
+		expect(result).toMatchObject({
+			success: false,
+			exitCode: 2,
+			data: { failed: 2, pinned: 0 },
 		});
+		expect(process.exitCode).toBe(2);
+		expect(console.error).toHaveBeenCalledWith(
+			expect.stringContaining("org/tool/subpath@v1"),
+		);
+		expect(await fs.readFile(file, "utf8")).toBe(workflow);
+	});
 
-		it("should handle action filters", async () => {
-			const options: CLIOptions = {
-				workflowsPath: tempPath,
-				dryRun: true,
-				verbose: false,
-				excludeActions: ["actions/checkout"],
-			};
-
-			const command = new PinCommand(options);
-			const result = await command.execute();
-
-			expect(result.success).toBe(true);
+	it("returns a partial failure and saves only the successfully resolved ref", async () => {
+		vi.mocked(Resolver.prototype.resolveBatch).mockResolvedValue(
+			new Map([["v1", { sha: SHA }]]),
+		);
+		const result = await new PinCommand({ workflowsPath }).execute();
+		expect(result).toMatchObject({
+			success: false,
+			exitCode: 3,
+			data: { failed: 1, pinned: 1 },
 		});
+		expect(await fs.readFile(file, "utf8")).toBe(
+			workflow.replace("@v1", `@${SHA}`),
+		);
+	});
 
-		it("should skip local actions", async () => {
-			const options: CLIOptions = {
-				workflowsPath: tempPath,
-				dryRun: true,
-				verbose: false,
-			};
-
-			const command = new PinCommand(options);
-			const result = await command.execute();
-
-			expect(result.success).toBe(true);
-			// Local actions should be skipped
-			expect(result.data.skipped).toBeGreaterThanOrEqual(0);
+	it("never discards a workflow edit made while resolving refs", async () => {
+		const edited = `${workflow}# adding a job\n`;
+		vi.mocked(Resolver.prototype.resolveBatch).mockImplementationOnce(
+			async () => {
+				await fs.writeFile(file, edited);
+				return resolved;
+			},
+		);
+		const result = await new PinCommand({ workflowsPath }).execute();
+		expect(result).toMatchObject({
+			success: false,
+			exitCode: 2,
+			data: { failed: 2, pinned: 0 },
 		});
+		expect(result.warnings[0]).toContain("changed during pinning");
+		expect(await fs.readFile(file, "utf8")).toBe(edited);
+		expect(await fs.readdir(workflowsPath)).toEqual(["ci.yml"]);
+	});
 
-		it("should skip docker actions without digest", async () => {
-			const options: CLIOptions = {
-				workflowsPath: tempPath,
-				dryRun: true,
-				verbose: false,
-			};
+	it("never recreates an input deleted while resolving refs", async () => {
+		vi.mocked(Resolver.prototype.resolveBatch).mockImplementationOnce(
+			async () => {
+				await fs.unlink(file);
+				return resolved;
+			},
+		);
+		await pinCommand({ workflowsPath });
+		expect(process.exitCode).toBe(2);
+		expect(await fs.readdir(workflowsPath)).toEqual([]);
+	});
 
-			const command = new PinCommand(options);
-			const result = await command.execute();
+	it("warns on dynamic references and leaves them unchanged", async () => {
+		const dynamic = `jobs:\n  build:\n    steps:\n      - uses: \${{ matrix.action }}\n`;
+		await fs.writeFile(file, dynamic);
+		const result = await new PinCommand({ workflowsPath }).execute();
+		expect(result.data.skipped).toBe(1);
+		expect(result.warnings[0]).toContain("dynamic");
+		expect(Resolver.prototype.resolveBatch).not.toHaveBeenCalled();
+		expect(await fs.readFile(file, "utf8")).toBe(dynamic);
+	});
 
-			expect(result.success).toBe(true);
-			// Docker actions without digest should be skipped
-			expect(result.data.skipped).toBeGreaterThanOrEqual(0);
-		});
+	it("preserves UTF-8 BOM and CRLF in a pinned workflow", async () => {
+		const text = `\uFEFF${workflow.replaceAll("\n", "\r\n")}`;
+		await fs.writeFile(file, text);
+		await pinCommand({ workflowsPath });
+		expect(process.exitCode).toBe(0);
+		expect(await fs.readFile(file, "utf8")).toBe(
+			text.replace("@v1", `@${SHA}`).replace("@main", `@${SHA}`),
+		);
+	});
 
-		it("should handle YAML anchors and aliases", async () => {
-			const options: CLIOptions = {
-				workflowsPath: tempPath,
-				dryRun: true,
-				verbose: false,
-			};
+	it("refuses to replace invalid UTF-8 with lossy text", async () => {
+		const bytes = Buffer.concat([
+			Buffer.from(`${workflow}# `),
+			Buffer.from([0xff]),
+		]);
+		await fs.writeFile(file, bytes);
+		const result = await new PinCommand({ workflowsPath }).execute();
+		expect(result.exitCode).toBe(1);
+		expect(result.error).toContain("UTF-8");
+		expect(await fs.readFile(file)).toEqual(bytes);
+		expect(Resolver.prototype.resolveBatch).not.toHaveBeenCalled();
+	});
 
-			const command = new PinCommand(options);
-			const result = await command.execute();
-
-			expect(result.success).toBe(true);
-			// Aliases should be handled properly
-		});
-
-		it("should handle workflow with only local actions", async () => {
-			// Create a workflow with only local actions
-			const localOnlyFile = path.join(tempPath, "local-only.yml");
-			await fs.writeFile(localOnlyFile, `name: Local Only
-on: push
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: ./.github/actions/local-action
-`);
-
-			const options: CLIOptions = {
-				workflowsPath: tempPath,
-				dryRun: true,
-				verbose: false,
-			};
-
-			const command = new PinCommand(options);
-			const result = await command.execute();
-
-			// Should succeed with all actions skipped
-			expect(result.success).toBe(true);
-			
-			// Cleanup
-			await fs.unlink(localOnlyFile).catch(() => {});
-		});
-
-		it("should preserve YAML formatting", async () => {
-			const mixedFile = path.join(tempPath, "mixed.yml");
-			const originalContent = await fs.readFile(mixedFile, "utf-8");
-			
-			// Check that original has proper indentation and structure
-			expect(originalContent).toContain("    steps:");
-			expect(originalContent).toContain("      - uses:");
-			
-			const options: CLIOptions = {
-				workflowsPath: tempPath,
-				dryRun: true,
-				verbose: false,
-			};
-
-			const command = new PinCommand(options);
-			await command.execute();
-
-			// In dry-run, formatting should be preserved in the diff
-			// (actual pinning would preserve it too)
-		});
+	it("warns on an empty workflow directory", async () => {
+		await fs.unlink(file);
+		await pinCommand({ workflowsPath });
+		expect(process.exitCode).toBe(0);
+		expect(console.error).toHaveBeenCalledWith(
+			expect.stringContaining("No workflow files"),
+		);
 	});
 });

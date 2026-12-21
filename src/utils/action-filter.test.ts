@@ -1,201 +1,171 @@
-import { describe, it, expect } from "vitest";
-import { filterActions, shouldFilterAction, getFilterReason } from "./action-filter.js";
+import { describe, expect, it } from "vitest";
+import { parseWorkflow } from "../ast/document-registry.js";
+import { IRBuilder } from "../ast/ir-builder.js";
+import { ScannerVisitor } from "../ast/visitor.js";
 import type { GitHubAction } from "../types/index.js";
+import {
+	filterActions,
+	getFilterReason,
+	shouldFilterAction,
+} from "./action-filter.js";
 
-describe("action-filter", () => {
-	const createAction = (owner: string, repo: string, kind = "github"): GitHubAction => ({
-		uses: `${owner}/${repo}@main`,
+function action(
+	owner: string,
+	repo: string,
+	kind: NonNullable<GitHubAction["kind"]> = "step",
+): GitHubAction {
+	const uses = `${owner}/${repo}@main`;
+	return {
+		uses,
+		raw: uses,
 		owner,
 		repo,
 		ref: "main",
 		version: "",
-		sha: "",
 		line: 1,
 		column: 1,
-		raw: `${owner}/${repo}@main`,
-		kind: kind as any,
+		kind,
 		refType: "branch",
+	};
+}
+
+describe("repository filtering", () => {
+	const checkout = action("Actions", "Checkout");
+	const node = action("actions", "setup-node");
+	const cache = action("actions", "cache");
+	const deploy = action(
+		"Acme",
+		"Tool/.github/workflows/deploy.yml",
+		"reusable-workflow",
+	);
+	const tasks = [checkout, node, cache, deploy];
+
+	it("leaves an unfiltered list untouched", () => {
+		expect(filterActions(tasks, {})).toBe(tasks);
+		expect(
+			filterActions(tasks, { includeOnlyActions: [], excludeActions: [] }),
+		).toBe(tasks);
 	});
 
-	describe("filterActions", () => {
-		it("should return all actions when no filters specified", () => {
-			const actions = [
-				createAction("actions", "checkout"),
-				createAction("actions", "setup-node"),
-			];
+	it("matches exact repository names case-insensitively and preserves order and repetitions", () => {
+		const actions = [...tasks, checkout];
+		expect(
+			filterActions(actions, {
+				includeOnlyActions: ["actions/CACHE", "actions/checkout"],
+			}),
+		).toEqual([checkout, cache, checkout]);
+		expect(
+			filterActions(tasks, {
+				excludeActions: ["ACTIONS/checkout", "actions/setup-node"],
+			}),
+		).toEqual([cache, deploy]);
+	});
 
-			const result = filterActions(actions, {});
-			expect(result).toHaveLength(2);
-		});
+	it("prioritizes exclusions over matching includes", () => {
+		expect(
+			filterActions(tasks, {
+				includeOnlyActions: ["actions/*", "acme/tool"],
+				excludeActions: ["*/CACHE", "actions/check*", "acme/*"],
+			}),
+		).toEqual([node]);
+	});
 
-		it("should exclude specified actions", () => {
-			const actions = [
-				createAction("actions", "checkout"),
-				createAction("actions", "setup-node"),
-				createAction("actions", "cache"),
-			];
+	it("filters subdirectory actions and reusable workflows by containing repository", () => {
+		const subpath = action("acme", "tool/subfolder/step");
+		const steps = [subpath, deploy, checkout];
+		expect(filterActions(steps, { includeOnlyActions: ["ACME/tool"] })).toEqual(
+			[subpath, deploy],
+		);
+		expect(filterActions(steps, { excludeActions: ["*/tool"] })).toEqual([
+			checkout,
+		]);
+		expect(getFilterReason(deploy, { excludeActions: ["acme/tool"] })).toBe(
+			"Action Acme/Tool is excluded",
+		);
+	});
 
-			const result = filterActions(actions, {
-				excludeActions: ["actions/checkout"],
-			});
+	it.each([
+		["*", true],
+		["*/*", true],
+		["ACTIONS/*", true],
+		["*/CHECKOUT", true],
+		["*tio*s/c*ck*t", true],
+		["act***ions/ch**out", true],
+		["actions/check*out", true],
+		["actions/check*checkout", false],
+		["actions/check*ck*out", false],
+		["*out*check*", false],
+		["actions/checkout*", true],
+		["actions/check", false],
+		["ions/*", false],
+		["*outx", false],
+		["*check?ut", false],
+		["actions/[c]heckout", false],
+		["actions/.*", false],
+		["act*missing*ut", false],
+	])("uses * as the only wildcard in %s", (pattern, matches) => {
+		const options = { includeOnlyActions: [pattern] };
+		expect(shouldFilterAction(checkout, options)).toBe(!matches);
+		expect(getFilterReason(checkout, options)).toBe(
+			matches ? null : "Action Actions/Checkout not in include list",
+		);
+		expect(filterActions([checkout], options)).toHaveLength(matches ? 1 : 0);
+	});
 
-			expect(result).toHaveLength(2);
-			const checkoutAction = result.find(a => a.owner === "actions" && a.repo === "checkout");
-			expect(checkoutAction).toBeUndefined();
-		});
+	it("does not backtrack through repeated overlapping wildcard segments", () => {
+		const text = action("org", "a".repeat(1000));
+		const pattern = `org/${"*a".repeat(500)}*b*`;
+		expect(shouldFilterAction(text, { excludeActions: [pattern] })).toBe(false);
+	});
 
-		it("should include only specified actions", () => {
-			const actions = [
-				createAction("actions", "checkout"),
-				createAction("actions", "setup-node"),
-				createAction("actions", "cache"),
-			];
-
-			const result = filterActions(actions, {
-				includeOnlyActions: ["actions/checkout", "actions/cache"],
-			});
-
-			expect(result).toHaveLength(2);
-			const setupNodeAction = result.find(a => a.repo === "setup-node");
-			expect(setupNodeAction).toBeUndefined();
-		});
-
-		it("should handle wildcard patterns", () => {
-			const actions = [
-				createAction("actions", "checkout"),
-				createAction("hashicorp", "setup-terraform"),
-				createAction("docker", "build-push-action"),
-			];
-
-			const result = filterActions(actions, {
+	it.each([
+		"local",
+		"local-action",
+		"local-reusable-workflow",
+		"docker",
+		"dynamic",
+	] as const)(
+		"keeps %s entries visible even when every repository is excluded",
+		(kind) => {
+			const entry = action("other", "repo", kind);
+			const options = {
+				excludeActions: ["*/*"],
 				includeOnlyActions: ["actions/*"],
-			});
+			};
+			expect(filterActions([checkout, entry], options)).toEqual([entry]);
+			expect(shouldFilterAction(entry, options)).toBe(false);
+			expect(getFilterReason(entry, options)).toBeNull();
+		},
+	);
 
-			expect(result).toHaveLength(1);
-			expect(result[0]?.owner).toBe("actions");
+	it("keeps dynamic targets unpinned in strict scans even with matching exclusions and restrictive includes", () => {
+		const content = `jobs:
+  check:
+    steps:
+      - uses: org/tool@v2
+      - uses: \${{ matrix.action }}
+      - uses: org/tool@\${{ inputs.version }}
+`;
+		const { actions, errors } = new IRBuilder().build(parseWorkflow(content));
+		expect(errors).toEqual([]);
+		const selected = filterActions(actions, {
+			includeOnlyActions: ["other/*"],
+			excludeActions: ["*/*"],
 		});
-
-		it("should handle owner wildcards", () => {
-			const actions = [
-				createAction("actions", "checkout"),
-				createAction("octokit", "checkout"),
-				createAction("my-org", "checkout"),
-			];
-
-			const result = filterActions(actions, {
-				includeOnlyActions: ["*/checkout"],
-			});
-
-			expect(result).toHaveLength(3);
-		});
-
-		it("should always include local actions", () => {
-			const actions = [
-				createAction("actions", "checkout"),
-				{ ...createAction("", "./.github/actions/local"), kind: "local" as any },
-			];
-
-			const result = filterActions(actions, {
-				excludeActions: ["*/*"],
-			});
-
-			expect(result).toHaveLength(1);
-			expect(result[0]?.kind).toBe("local");
-		});
-
-		it("should always include docker actions", () => {
-			const actions = [
-				createAction("actions", "checkout"),
-				{ ...createAction("docker", "alpine"), kind: "docker" as any },
-			];
-
-			const result = filterActions(actions, {
-				excludeActions: ["*/*"],
-			});
-
-			expect(result).toHaveLength(1);
-			expect(result[0]?.kind).toBe("docker");
-		});
-
-		it("should apply both include and exclude filters", () => {
-			const actions = [
-				createAction("actions", "checkout"),
-				createAction("actions", "setup-node"),
-				createAction("actions", "cache"),
-			];
-
-			const result = filterActions(actions, {
-				includeOnlyActions: ["actions/*"],
-				excludeActions: ["actions/cache"],
-			});
-
-			expect(result).toHaveLength(2);
-			const cacheAction = result.find(a => a.repo === "cache");
-			expect(cacheAction).toBeUndefined();
-		});
+		expect(selected.map((item) => item.kind)).toEqual(["dynamic", "dynamic"]);
+		expect(
+			new ScannerVisitor({ filePath: "ci.yml", content, eol: "\n" }).visit(
+				selected,
+			),
+		).toMatchObject({ pinned: 0, unpinned: 2 });
 	});
 
-	describe("shouldFilterAction", () => {
-		it("should return true if action is filtered out", () => {
-			const action = createAction("actions", "checkout");
-			
-			const result = shouldFilterAction(action, {
-				excludeActions: ["actions/checkout"],
-			});
-
-			expect(result).toBe(true);
-		});
-
-		it("should return false if action is not filtered", () => {
-			const action = createAction("actions", "checkout");
-			
-			const result = shouldFilterAction(action, {
-				includeOnlyActions: ["actions/checkout"],
-			});
-
-			expect(result).toBe(false);
-		});
-	});
-
-	describe("getFilterReason", () => {
-		it("should return exclusion reason", () => {
-			const action = createAction("actions", "checkout");
-			
-			const reason = getFilterReason(action, {
-				excludeActions: ["actions/checkout"],
-			});
-
-			expect(reason).toContain("excluded");
-		});
-
-		it("should return inclusion reason", () => {
-			const action = createAction("actions", "setup-node");
-			
-			const reason = getFilterReason(action, {
-				includeOnlyActions: ["actions/checkout"],
-			});
-
-			expect(reason).toContain("not in include list");
-		});
-
-		it("should return null for non-filtered actions", () => {
-			const action = createAction("actions", "checkout");
-			
-			const reason = getFilterReason(action, {
-				includeOnlyActions: ["actions/checkout"],
-			});
-
-			expect(reason).toBeNull();
-		});
-
-		it("should return null for local actions", () => {
-			const action = { ...createAction("", "./local"), kind: "local" as any };
-			
-			const reason = getFilterReason(action, {
-				excludeActions: ["*/*"],
-			});
-
-			expect(reason).toBeNull();
-		});
+	it("also recognizes dynamic metadata when a caller provides only the ref type", () => {
+		expect(
+			shouldFilterAction(
+				{ ...checkout, refType: "dynamic" },
+				{ excludeActions: ["*"] },
+			),
+		).toBe(false);
 	});
 });

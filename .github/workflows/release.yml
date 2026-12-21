@@ -1,47 +1,75 @@
-name: Legacy Release (Tag-based)
-
-# This workflow is kept for backward compatibility
-# New releases should use the changesets workflow
+name: Release
 on:
   push:
-    tags:
-      - 'v*'
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      npm:
+        description: Publish the existing GitHub release tarball to npm (select a version tag)
+        required: true
+        type: boolean
+        default: false
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
+
+concurrency: release-${{ github.ref }}
 
 jobs:
-  release:
+  github-release:
+    if: github.ref_type == 'tag' && !inputs.npm
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.1.7
-
-      - name: Setup Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: '20'
-          registry-url: 'https://registry.npmjs.org'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Run tests
-        run: npm run test:coverage
-
-      - name: Build
-        run: npm run build
-
-      - name: Publish to NPM
-        run: npm publish
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@72f2c25fcb47643c292f7107632f7a47c1df5cd8 # v1
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          generate_release_notes: true
-          files: |
-            dist/**
+          node-version: 24
+          package-manager-cache: false
+      - name: Check version, workflows and package
+        run: |
+          test "$GITHUB_REF_NAME" = "v$(node -p 'require("./package.json").version')"
+          npm ci
+          npm run check
+          npm audit --audit-level=moderate
+          npm run test:package
+          sha256sum pinsha-*.tgz > SHA256SUMS
+      - name: Verify the action commits on GitHub
+        run: node dist/bin.js validate --strict-mode
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish the tested archive and checksum
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" pinsha-*.tgz SHA256SUMS \
+            --verify-tag --title "Pinsha $GITHUB_REF_NAME" --notes-file "docs/releases/$GITHUB_REF_NAME.md"
+
+  npm:
+    if: github.ref_type == 'tag' && inputs.npm
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+          registry-url: https://registry.npmjs.org
+      - name: Verify the published archive
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" -p 'pinsha-*.tgz' -p SHA256SUMS
+          sha256sum --check SHA256SUMS
+          tar xOf "pinsha-${GITHUB_REF_NAME#v}.tgz" package/package.json | jq -e --arg tag "$GITHUB_REF_NAME" '.name == "pinsha" and ("v" + .version) == $tag'
+      - name: Publish to npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish "pinsha-${GITHUB_REF_NAME#v}.tgz" --ignore-scripts --access public --provenance

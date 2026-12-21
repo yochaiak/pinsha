@@ -1,111 +1,33 @@
-/**
- * DocumentRegistry - Parse once, use many times
- * Caches parsed YAML documents with CST nodes for precise editing
- */
+import { LineCounter, parseAllDocuments } from "yaml";
 
-import crypto from "node:crypto";
-import { type Document, LineCounter, parseAllDocuments } from "yaml";
-
-export interface CachedDocument {
-	docs: Document.Parsed[];
-	content: string;
-	eol: "\n" | "\r\n";
-	lineCounter: LineCounter;
-	contentHash: string;
+export function parseWorkflow(content: string) {
+	const lineCounter = new LineCounter();
+	// yaml's scalar ranges already include precise source positions. Retaining
+	// the separate CST token tree is unnecessary for these edits.
+	const docs = parseAllDocuments(content, { lineCounter, prettyErrors: false });
+	const eol = content.includes("\r\n") ? ("\r\n" as const) : ("\n" as const);
+	return { docs, content, eol, lineCounter };
 }
 
+export type CachedDocument = ReturnType<typeof parseWorkflow>;
+
+/** Cache only the current workflow. Old ASTs can be collected between files. */
 export class DocumentRegistry {
-	private cache = new Map<string, CachedDocument>();
+	private current: { path: string; parsed: CachedDocument } | undefined;
 
-	/**
-	 * Load and parse a YAML file, caching the result
-	 */
 	load(filePath: string, content: string): CachedDocument {
-		// Check if already cached with same content
-		const contentHash = this.hash(content);
-		const cached = this.cache.get(filePath);
-		if (cached && cached.contentHash === contentHash) {
-			return cached;
+		if (
+			this.current?.path === filePath &&
+			this.current.parsed.content === content
+		) {
+			return this.current.parsed;
 		}
-
-		// Detect line ending style
-		const eol: "\n" | "\r\n" = /\r\n/.test(content) ? "\r\n" : "\n";
-
-		// Parse with CST nodes for precise position tracking
-		const lineCounter = new LineCounter();
-		const docs = parseAllDocuments(content, {
-			lineCounter,
-			keepSourceTokens: true, // Essential for position tracking
-			strict: false, // Allow duplicate keys and other YAML relaxations
-			uniqueKeys: false, // Allow duplicate keys (common in workflows)
-		});
-
-		const cachedDoc: CachedDocument = {
-			docs,
-			content,
-			eol,
-			lineCounter,
-			contentHash,
-		};
-
-		this.cache.set(filePath, cachedDoc);
-		return cachedDoc;
+		const parsed = parseWorkflow(content);
+		this.current = { path: filePath, parsed };
+		return parsed;
 	}
 
-	/**
-	 * Get cached document if it exists
-	 */
-	get(filePath: string): CachedDocument | undefined {
-		return this.cache.get(filePath);
-	}
-
-	/**
-	 * Clear cache for a specific file
-	 */
-	evict(filePath: string): void {
-		this.cache.delete(filePath);
-	}
-
-	/**
-	 * Clear entire cache
-	 */
 	clear(): void {
-		this.cache.clear();
-	}
-
-	/**
-	 * Get cache size
-	 */
-	size(): number {
-		return this.cache.size;
-	}
-
-	/**
-	 * Check if a file is cached
-	 */
-	has(filePath: string): boolean {
-		return this.cache.has(filePath);
-	}
-
-	/**
-	 * Get all cached file paths
-	 */
-	keys(): string[] {
-		return Array.from(this.cache.keys());
-	}
-
-	/**
-	 * Update content for a file (useful after pinning)
-	 */
-	update(filePath: string, newContent: string): CachedDocument {
-		this.evict(filePath);
-		return this.load(filePath, newContent);
-	}
-
-	/**
-	 * Hash content for change detection
-	 */
-	private hash(content: string): string {
-		return crypto.createHash("sha256").update(content).digest("hex");
+		this.current = undefined;
 	}
 }

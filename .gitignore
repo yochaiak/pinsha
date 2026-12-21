@@ -32,3 +32,7 @@ lerna-debug.log*
 .yarn/build-state.yml
 .yarn/install-state.gz
 .pnp.*
+*.tgz
+tests/temp/
+project-contents.md
+site/worker.js

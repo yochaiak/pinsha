@@ -1,35 +1,3 @@
-# Pinsha Configuration File
-# https://github.com/yochaiak/pinsha
-
-# This file configures the Pinsha CLI tool for pinning GitHub Actions
-# All options can be overridden via command-line flags
-
-# To use a GitHub token, you can either:
-# 1. Set the GITHUB_TOKEN environment variable
-# 2. Add githubToken field to this config (not recommended for public repos)
-
+# Run with pinsha scan --config .pinsha.yml
 workflowsPath: .github/workflows
-# Path to GitHub workflow files
-outputFormat: console
-# Output format: console, json, markdown, html
-dryRun: false
-# Preview changes without applying them
-verbose: false
-# Show detailed output during operations
-strictMode: false
-# Exit with error code 1 if issues are found
-ignoreFiles:
-  # Glob patterns for files to ignore
-  - '*.test.yml'
-  - '*.test.yaml'
-  - test-*.yml
-  - test-*.yaml
-excludeActions: []
-# Actions to exclude from pinning (e.g., ["actions/checkout"])
-includeOnlyActions: []
-# Only pin these actions (if specified, excludes all others)
-maxConcurrency: 5
-# Maximum concurrent API requests
-vulnerabilities: true
-# Check for known vulnerabilities in actions
-
+strictMode: true

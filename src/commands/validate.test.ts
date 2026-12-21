@@ -1,127 +1,130 @@
-import { describe, it, expect } from "vitest";
-import * as path from "node:path";
-import { ValidateCommand } from "./validate.js";
-import type { CLIOptions } from "../types/index.js";
+import * as fs from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Resolver } from "../resolvers/resolver-interface.js";
+import { ValidateCommand, validateCommand } from "./validate.js";
 
-describe("ValidateCommand", () => {
-	const fixturesPath = path.join(process.cwd(), "tests/fixtures/workflows");
-	
-	describe("smoke tests", () => {
-		it("should validate pinned workflow successfully", async () => {
-			const options: CLIOptions = {
-				workflowsPath: fixturesPath,
-				verbose: false,
-				includeOnlyActions: ["actions/checkout", "actions/setup-node"],
-			};
+const SHA = "a".repeat(40);
+const workflow = `jobs:
+  build:
+    steps:
+      - uses: org/one@${SHA}
+      - uses: org/one/subtask@${SHA}
+      - uses: ./local
+      - uses: docker://alpine:latest
+      - uses: org/two@main
+`;
 
-			const command = new ValidateCommand(options);
-			const result = await command.execute();
+describe("validate", () => {
+	let workflowsPath: string;
+	let file: string;
+	const savedExitCode = process.exitCode;
 
-			expect(result.success).toBe(true);
-			expect(result.data.valid).toBeGreaterThan(0);
+	beforeEach(async () => {
+		workflowsPath = await fs.mkdtemp(join(tmpdir(), "pinsha-validate-"));
+		file = join(workflowsPath, "ci.yml");
+		await fs.writeFile(file, workflow);
+		vi.spyOn(Resolver.prototype, "validateSha").mockResolvedValue(true);
+		vi.spyOn(console, "log").mockImplementation(() => {});
+		vi.spyOn(console, "error").mockImplementation(() => {});
+	});
+
+	afterEach(async () => {
+		process.exitCode = savedExitCode;
+		vi.restoreAllMocks();
+		await fs.rm(workflowsPath, { recursive: true, force: true });
+	});
+
+	it("verifies each distinct repository and SHA once across files while counting each use", async () => {
+		await fs.writeFile(join(workflowsPath, "copy.yaml"), workflow);
+		const result = await new ValidateCommand({
+			workflowsPath,
+			verbose: true,
+		}).execute();
+		expect(Resolver.prototype.validateSha).toHaveBeenCalledExactlyOnceWith(
+			"org",
+			"one",
+			SHA,
+		);
+		expect(result).toMatchObject({
+			success: true,
+			exitCode: 0,
+			data: { valid: 4, invalid: 0, unpinned: 2, skipped: 4 },
 		});
-
-		it("should detect unpinned actions", async () => {
-			const options: CLIOptions = {
-				workflowsPath: fixturesPath,
-				verbose: false,
-			};
-
-			const command = new ValidateCommand(options);
-			const result = await command.execute();
-
-			expect(result.success).toBe(true);
-			expect(result.data.unpinned).toBeGreaterThan(0);
+		expect(result.data.offenders[0]).toMatchObject({
+			action: "org/two@main",
+			line: 8,
+			issue: "unpinned",
 		});
+	});
 
-		it("should fail in strict mode with unpinned actions", async () => {
-			const options: CLIOptions = {
-				workflowsPath: fixturesPath,
-				strictMode: true,
-				verbose: false,
-				excludeActions: ["actions/checkout", "actions/setup-node", "actions/upload-artifact"],
-			};
-
-			const command = new ValidateCommand(options);
-			const result = await command.execute();
-
-			// In strict mode, unpinned actions cause non-zero exit code
-			expect(result.exitCode).not.toBe(0);
+	it("does not reuse a successful check for a different repository", async () => {
+		await fs.writeFile(
+			file,
+			workflow.replace("org/two@main", `org/two@${SHA}`),
+		);
+		vi.mocked(Resolver.prototype.validateSha).mockImplementation(
+			async (_owner, repo) => repo !== "two",
+		);
+		const result = await new ValidateCommand({
+			workflowsPath,
+			strictMode: true,
+		}).execute();
+		expect(Resolver.prototype.validateSha).toHaveBeenCalledTimes(2);
+		expect(result).toMatchObject({
+			success: false,
+			exitCode: 4,
+			data: { valid: 2, invalid: 1, unpinned: 0 },
 		});
+		expect(console.error).toHaveBeenCalledWith(
+			expect.stringContaining("Could not verify"),
+		);
+	});
 
-		it("should detect unpinned actions in mixed workflow", async () => {
-			const options: CLIOptions = {
-				workflowsPath: fixturesPath,
-				verbose: false,
-			};
-
-			const command = new ValidateCommand(options);
-			const result = await command.execute();
-
-			expect(result.success).toBe(true);
-			// Mixed workflow has unpinned actions
-			expect(result.data.unpinned).toBeGreaterThan(0);
+	it("uses the same filters and strict policy as scan", async () => {
+		await validateCommand({
+			workflowsPath,
+			strictMode: true,
+			excludeActions: ["org/two"],
 		});
-
-		it("should handle action filters", async () => {
-			const options: CLIOptions = {
-				workflowsPath: fixturesPath,
-				verbose: false,
-				excludeActions: ["actions/cache", "actions/deploy-pages"],
-			};
-
-			const command = new ValidateCommand(options);
-			const result = await command.execute();
-
-			expect(result.success).toBe(true);
-			// Should exclude specified actions from validation
+		expect(process.exitCode).toBe(0);
+		vi.mocked(Resolver.prototype.validateSha).mockClear();
+		await validateCommand({
+			workflowsPath,
+			strictMode: true,
+			includeOnlyActions: ["org/two"],
 		});
+		expect(process.exitCode).toBe(4);
+		expect(Resolver.prototype.validateSha).not.toHaveBeenCalled();
+	});
 
-		it("should skip local and docker actions", async () => {
-			const options: CLIOptions = {
-				workflowsPath: fixturesPath,
-				verbose: false,
-			};
+	it("fails strict mode for dynamic references without sending them to GitHub", async () => {
+		await fs.writeFile(
+			file,
+			`jobs:\n  build:\n    steps:\n      - uses: \${{ matrix.action }}\n`,
+		);
+		await validateCommand({ workflowsPath, strictMode: true });
+		expect(process.exitCode).toBe(4);
+		expect(Resolver.prototype.validateSha).not.toHaveBeenCalled();
+	});
 
-			const command = new ValidateCommand(options);
-			const result = await command.execute();
+	it("preflights every file before remote checks", async () => {
+		await fs.writeFile(join(workflowsPath, "bad.yml"), "jobs: [\n");
+		const result = await new ValidateCommand({ workflowsPath }).execute();
+		expect(result).toMatchObject({ success: false, exitCode: 1 });
+		expect(result.error).toContain("bad.yml");
+		expect(Resolver.prototype.validateSha).not.toHaveBeenCalled();
+	});
 
-			expect(result.success).toBe(true);
-			// Local and docker actions should be counted but not affect validation
-			const total = result.data.valid + result.data.unpinned + result.data.invalid;
-			expect(total).toBeGreaterThan(0);
-		});
-
-		it("should provide detailed issue breakdown", async () => {
-			const options: CLIOptions = {
-				workflowsPath: fixturesPath,
-				verbose: false,
-			};
-
-			const command = new ValidateCommand(options);
-			const result = await command.execute();
-
-			expect(result.success).toBe(true);
-			// Check for the properties that exist
-			expect(result.data).toBeDefined();
-			expect(result.data).toHaveProperty("valid");
-			expect(result.data).toHaveProperty("unpinned");
-			expect(result.data).toHaveProperty("invalid");
-			expect(result.data).toHaveProperty("offenders");
-		});
-
-		it("should handle empty workflows directory", async () => {
-			const options: CLIOptions = {
-				workflowsPath: "/tmp/empty_workflows_" + Date.now(),
-				verbose: false,
-			};
-
-			const command = new ValidateCommand(options);
-			const result = await command.execute();
-
-			// Should handle gracefully
-			expect(result.success).toBe(false);
-			expect(result.error).toContain("Workflow directory not found");
-		});
+	it("warns on an empty directory, and fails in strict mode", async () => {
+		await fs.unlink(file);
+		await validateCommand({ workflowsPath });
+		expect(process.exitCode).toBe(0);
+		expect(console.error).toHaveBeenCalledWith(
+			expect.stringContaining("No workflow files"),
+		);
+		await validateCommand({ workflowsPath, strictMode: true });
+		expect(process.exitCode).toBe(1);
 	});
 });

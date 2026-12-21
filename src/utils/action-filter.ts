@@ -1,150 +1,96 @@
-/**
- * Action filtering utilities
- * Implements include/exclude logic for actions based on patterns
- */
-
 import type { ActionRef } from "../ast/types.js";
 import type { GitHubAction } from "../types/index.js";
+import { getRepoKey } from "./repo-utils.js";
+
+type Action = ActionRef | GitHubAction;
+interface FilterOptions {
+	excludeActions?: string[];
+	includeOnlyActions?: string[];
+}
+
+type Matcher = (identifier: string) => boolean;
 
 /**
- * Check if an action matches a filter pattern
- * Patterns can be:
- * - Exact match: actions/checkout
- * - Wildcard owner: asterisk/checkout
- * - Wildcard repo: actions/asterisk
- * - Full wildcard: asterisk/asterisk
+ * Only * is special. Match literal segments in order, leaving the fixed
+ * prefix and suffix intact. A failed match never backtracks over earlier ones.
  */
-function matchesPattern(action: string, pattern: string): boolean {
-	// Normalize to lowercase for case-insensitive matching
-	const actionLower = action.toLowerCase();
-	const patternLower = pattern.toLowerCase();
-	
-	// Exact match
-	if (actionLower === patternLower) {
-		return true;
+function wildcard(pattern: string): Matcher {
+	const pieces = pattern.split(/\*+/);
+	const prefix = pieces.shift() ?? "";
+	const suffix = pieces.pop() ?? "";
+	return (id) => {
+		if (!id.startsWith(prefix) || !id.endsWith(suffix)) return false;
+		let cursor = prefix.length;
+		for (const literal of pieces) {
+			const start = id.indexOf(literal, cursor);
+			if (start === -1) return false;
+			cursor = start + literal.length;
+		}
+		return cursor <= id.length - suffix.length;
+	};
+}
+
+function compile(patterns?: string[]): Matcher | undefined {
+	if (!patterns?.length) return undefined;
+	const exact = new Set<string>();
+	const wildcards: Matcher[] = [];
+	for (const pattern of patterns) {
+		const normalized = pattern.toLowerCase();
+		if (normalized.includes("*")) wildcards.push(wildcard(normalized));
+		else exact.add(normalized);
 	}
-	
-	// Convert pattern to regex
-	const regexPattern = patternLower
-		.split("*")
-		.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-		.join(".*");
-	
-	const regex = new RegExp(`^${regexPattern}$`);
-	return regex.test(actionLower);
+	return (id) => exact.has(id) || wildcards.some((match) => match(id));
 }
 
-/**
- * Get the action identifier for filtering
- * Format: owner/repo (without subpath or ref)
- */
-function getActionIdentifier(action: ActionRef | GitHubAction): string {
-	const repo = action.repo.split("/")[0]; // Remove subpath if present
-	return `${action.owner}/${repo}`;
+function createFilter(options: FilterOptions) {
+	const include = compile(options.includeOnlyActions);
+	const exclude = compile(options.excludeActions);
+
+	return (action: Action) => {
+		// Repository patterns apply only to statically identifiable GitHub refs.
+		// A dynamic expression must stay visible to strict checks, even with */*.
+		if (
+			action.isDynamic ||
+			action.refType === "dynamic" ||
+			action.kind === "dynamic" ||
+			action.kind === "docker" ||
+			action.kind === "local" ||
+			action.kind === "local-action" ||
+			action.kind === "local-reusable-workflow"
+		) {
+			return null;
+		}
+		const id = getRepoKey(action.owner, action.repo).toLowerCase();
+		if (include && !include(id)) return "not in include list";
+		if (exclude?.(id)) return "is excluded";
+		return null;
+	};
 }
 
-/**
- * Filter actions based on include/exclude patterns
- */
-export function filterActions<T extends ActionRef | GitHubAction>(
+export function filterActions<T extends Action>(
 	actions: T[],
-	options: {
-		excludeActions?: string[];
-		includeOnlyActions?: string[];
-	},
+	options: FilterOptions,
 ): T[] {
 	if (!options.excludeActions?.length && !options.includeOnlyActions?.length) {
 		return actions;
 	}
-	
-	return actions.filter((action) => {
-		// Skip local and docker actions from filtering
-		if (action.kind === "local" || 
-		    action.kind === "local-action" || 
-		    action.kind === "local-reusable-workflow" ||
-		    action.kind === "docker") {
-			return true;
-		}
-		
-		const identifier = getActionIdentifier(action);
-		
-		// If includeOnlyActions is specified, only include matching actions
-		if (options.includeOnlyActions?.length) {
-			const included = options.includeOnlyActions.some((pattern) =>
-				matchesPattern(identifier, pattern)
-			);
-			if (!included) {
-				return false;
-			}
-		}
-		
-		// Check exclude patterns
-		if (options.excludeActions?.length) {
-			const excluded = options.excludeActions.some((pattern) =>
-				matchesPattern(identifier, pattern)
-			);
-			if (excluded) {
-				return false;
-			}
-		}
-		
-		return true;
-	});
+	const reason = createFilter(options);
+	return actions.filter((action) => reason(action) === null);
 }
 
-/**
- * Check if a single action should be filtered out
- */
 export function shouldFilterAction(
-	action: ActionRef | GitHubAction,
-	options: {
-		excludeActions?: string[];
-		includeOnlyActions?: string[];
-	},
+	action: Action,
+	options: FilterOptions,
 ): boolean {
-	const filtered = filterActions([action], options);
-	return filtered.length === 0;
+	return createFilter(options)(action) !== null;
 }
 
-/**
- * Create a filter message for skipped actions
- */
 export function getFilterReason(
-	action: ActionRef | GitHubAction,
-	options: {
-		excludeActions?: string[];
-		includeOnlyActions?: string[];
-	},
+	action: Action,
+	options: FilterOptions,
 ): string | null {
-	// Skip local and docker actions
-	if (action.kind === "local" || 
-	    action.kind === "local-action" || 
-	    action.kind === "local-reusable-workflow" ||
-	    action.kind === "docker") {
-		return null;
-	}
-	
-	const identifier = getActionIdentifier(action);
-	
-	// Check includeOnlyActions first
-	if (options.includeOnlyActions?.length) {
-		const included = options.includeOnlyActions.some((pattern) =>
-			matchesPattern(identifier, pattern)
-		);
-		if (!included) {
-			return `Action ${identifier} not in include list`;
-		}
-	}
-	
-	// Check excludeActions
-	if (options.excludeActions?.length) {
-		const excluded = options.excludeActions.some((pattern) =>
-			matchesPattern(identifier, pattern)
-		);
-		if (excluded) {
-			return `Action ${identifier} is excluded`;
-		}
-	}
-	
-	return null;
+	const reason = createFilter(options)(action);
+	return reason
+		? `Action ${getRepoKey(action.owner, action.repo)} ${reason}`
+		: null;
 }

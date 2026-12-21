@@ -1,0 +1,210 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+const root = new URL("../", import.meta.url);
+const pkg = JSON.parse(readFileSync(new URL("package.json", root), "utf8"));
+const bin = fileURLToPath(new URL(pkg.bin.pinsha, root));
+const sha = "a".repeat(40);
+const workflow = ".github/workflows/build.yml";
+const source = `jobs:
+  build:
+    steps:
+      - uses: 'demo/tools/setup@v1' # keep this
+`;
+
+// Run the compiled executable in an isolated checkout. Do not pass through the
+// host's credentials, Pinsha environment variables or Git executable.
+function project(t) {
+	const cwd = mkdtempSync(join(tmpdir(), "pinsha test "));
+	t.after(() => rmSync(cwd, { recursive: true, force: true }));
+	function write(name, text) {
+		const path = join(cwd, name);
+		mkdirSync(dirname(path), { recursive: true });
+		writeFileSync(path, text);
+	}
+	function read(name) {
+		return readFileSync(join(cwd, name), "utf8");
+	}
+	function run(
+		args,
+		{ status = 0, env = {}, entry = bin, offlineAPI = false } = {},
+	) {
+		const preload = offlineAPI ? ["--import", "./github.mjs"] : [];
+		const result = spawnSync(process.execPath, [...preload, entry, ...args], {
+			cwd,
+			env: {
+				SystemRoot: process.env.SystemRoot,
+				PATH: "",
+				NO_COLOR: "1",
+				...env,
+			},
+			encoding: "utf8",
+			timeout: 15_000,
+		});
+		assert.ifError(result.error);
+		assert.equal(
+			result.status,
+			status,
+			`pinsha ${args.join(" ")}\n${result.stdout}\n${result.stderr}`,
+		);
+		return result;
+	}
+	write(workflow, source);
+	// Return one deterministic tag and commit through Octokit's actual HTTP
+	// boundary. Every other lookup is a local 404, never a live GitHub request.
+	write(
+		"github.mjs",
+		`
+		globalThis.fetch = async (url) => {
+			const endpoint = decodeURIComponent(String(url));
+			const base = "https://api.github.com/repos/demo/tools/git/";
+			if (endpoint === base + "ref/tags/v1") {
+				return Response.json({ref: "refs/tags/v1", object: {type: "commit", sha: "${sha}"}});
+			}
+			if (endpoint === base + "commits/${sha}") return Response.json({sha: "${sha}"});
+			return Response.json({message: "Not found"}, {status: 404});
+		};
+	`,
+	);
+	return { cwd, write, read, run };
+}
+
+test("the package bin runs outside the checkout via a path containing spaces", (t) => {
+	const { cwd, run } = project(t);
+	let entry = bin;
+	if (process.platform !== "win32") {
+		entry = join(cwd, "linked pinsha");
+		symlinkSync(bin, entry);
+	}
+	assert.equal(run(["--version"], { entry }).stdout.trim(), pkg.version);
+	const { stdout } = run(["--help"], { entry });
+	for (const command of ["scan", "pin", "validate", "init"])
+		assert.ok(stdout.includes(command));
+});
+
+test("strict scan still emits a single JSON document and sends diagnostics to stderr", (t) => {
+	const { run, write } = project(t);
+	// A checkout cannot redirect a scan through an implicit configuration.
+	write(".pinsha.yml", "outputFile: unexpected.json\n");
+	const { stdout, stderr } = run(
+		["scan", "-o", "json", "--verbose", "--strict-mode"],
+		{
+			status: 4,
+			env: { GITHUB_TOKEN: "private-test-token" },
+		},
+	);
+	assert.doesNotMatch(stdout + stderr, /private-test-token/);
+	assert.match(stderr, /DEBUG/);
+	const { generator, report } = JSON.parse(stdout);
+	assert.equal(generator.version, pkg.version);
+	assert.equal(report.totalUnpinned, 1);
+	assert.equal(report.results[0].actions[0].line, 4);
+	assert.equal(report.summary.pinCoverage, 0);
+});
+
+test("explicit flags override environment variables, which override config files", (t) => {
+	const { run, write } = project(t);
+	write("custom workflows/ci.yaml", source.replace("@v1", `@${sha}`));
+	write(
+		"pinsha settings.yml",
+		"workflowsPath: custom workflows\nstrictMode: true\noutputFormat: json\n",
+	);
+	const config = ["--config", "pinsha settings.yml", "scan"];
+	assert.equal(JSON.parse(run(config).stdout).report.totalPinned, 1);
+
+	const env = {
+		PINSHA_WORKFLOWS_PATH: ".github/workflows",
+		PINSHA_OUTPUT_FORMAT: "markdown",
+		PINSHA_STRICT_MODE: "false",
+	};
+	assert.match(run(config, { env }).stdout, /Pinsha workflow report/);
+	const flags = [...config, "-o", "json", "--strict-mode"];
+	assert.equal(
+		JSON.parse(run(flags, { status: 4, env }).stdout).report.totalUnpinned,
+		1,
+	);
+	assert.equal(
+		JSON.parse(run([...flags, "-w", "custom workflows"], { env }).stdout).report
+			.totalPinned,
+		1,
+	);
+});
+
+for (const [format, name] of [
+	["yaml", ".pinsha.yml"],
+	["json", ".pinsha.json"],
+]) {
+	test(`init creates usable ${format} config and refuses to replace it`, (t) => {
+		const { run, read, write } = project(t);
+		const args = ["init", "--format", format];
+		run(args, { env: { GITHUB_TOKEN: "private-test-token" } });
+		assert.doesNotMatch(read(name), /private-test-token/);
+		const scan = run(["scan", "-c", name, "-o", "json"]);
+		assert.equal(JSON.parse(scan.stdout).report.totalUnpinned, 1);
+		write(name, "local changes");
+		assert.match(run(args, { status: 1 }).stderr, /already exists/);
+		assert.equal(read(name), "local changes");
+	});
+}
+
+test("invalid options, config, and workflow syntax fail with useful diagnostics", (t) => {
+	const { run, write, read } = project(t);
+	assert.match(
+		run(["scan", "--max-concurrency", "0"], { status: 1 }).stderr,
+		/maxConcurrency/,
+	);
+	write("bad.json", '{"githubToken": "private-test-token"');
+	const config = run(["scan", "-c", "bad.json"], { status: 1 });
+	assert.match(config.stderr, /bad.json/);
+	assert.doesNotMatch(config.stderr, /private-test-token/);
+	write(workflow, "jobs: [\n");
+	const file = "scan reports/report.json";
+	const scan = run(["scan", "-o", "json", "-f", file], { status: 1 });
+	assert.equal(scan.stdout, "");
+	assert.match(scan.stderr, /build\.yml/);
+	assert.ok(JSON.parse(read(file)).report.results[0].parseErrors.length);
+});
+
+test("preview, fix, strict scan, and validation agree on a subpath reference", (t) => {
+	const { run, read, write } = project(t);
+	const offline = { offlineAPI: true };
+	run(["validate", "--strict-mode"], { ...offline, status: 4 });
+	const preview = run(["pin", "--dry-run", "--no-git-resolver"], offline);
+	assert.ok(preview.stdout.includes(`demo/tools/setup@${sha}`));
+	assert.equal(read(workflow), source);
+	run(["--no-git-resolver", "fix"], offline);
+	assert.equal(read(workflow), source.replace("@v1", `@${sha}`));
+	const scan = run(["scan", "-o", "json", "--strict-mode"]);
+	assert.equal(JSON.parse(scan.stdout).report.summary.pinCoverage, 100);
+	run(["validate", "--strict-mode"], offline);
+	write(workflow, source.replace("@v1", `@${"b".repeat(40)}`));
+	run(["validate", "--strict-mode"], { ...offline, status: 4 });
+});
+
+test("failed and partially successful pin operations have distinct exit codes", (t) => {
+	const { run, write, read } = project(t);
+	const missing = source.replace("@v1", "@missing");
+	write(workflow, missing);
+	const args = ["pin", "--no-git-resolver"];
+	run(args, { status: 2, offlineAPI: true });
+	assert.equal(read(workflow), missing);
+	write(".github/workflows/extra.yml", source);
+	run(args, { status: 3, offlineAPI: true });
+	assert.equal(read(workflow), missing);
+	assert.equal(
+		read(".github/workflows/extra.yml"),
+		source.replace("@v1", `@${sha}`),
+	);
+});

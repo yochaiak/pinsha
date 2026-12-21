@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pinsha — Pin GitHub Actions to full commit SHAs</title>
+  <meta name="description" content="Find floating action tags, pin them to full commit SHAs and check your workflows in CI. Try Pinsha’s open-source YAML scanner in your browser.">
+  <link rel="canonical" href="https://yochaiak.github.io/pinsha/">
+  <meta property="og:title" content="Pinsha — Pin GitHub Actions to full commit SHAs">
+  <meta property="og:description" content="A local workflow scanner and an open-source CLI for GitHub Actions.">
+  <meta property="og:image" content="https://yochaiak.github.io/pinsha/preview.png">
+  <meta property="og:url" content="https://yochaiak.github.io/pinsha/">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="mark.svg">
+  <link rel="preload" href="geist.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="site.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header>
+  <nav class="wrap" aria-label="Main">
+    <a class="brand" href="./"><img src="mark.svg" alt="" width="36" height="36">pinsha</a>
+    <a href="./#playground">Playground</a>
+    <a href="docs.html">Docs</a>
+    <a class="repo" href="https://github.com/yochaiak/pinsha">GitHub <span aria-hidden="true">↗</span></a>
+    <a class="sponsor" aria-label="Sponsor" href="https://github.com/sponsors/yochaiak"><svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21 3.8 13a6 6 0 0 1 8.2-8.8A6 6 0 0 1 20.2 13Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>Sponsor</a>
+  </nav>
+</header>
+<main id="main">
+  <section class="hero wrap">
+    <div class="lead">
+      <a class="eyebrow release" href="https://github.com/yochaiak/pinsha/releases/tag/v1.0.0"><span class="dot"></span> Pinsha v1.0.0 <span aria-hidden="true">/</span> Open source CLI</a>
+      <h1>Pin GitHub Actions<br>to a <em>full SHA.</em></h1>
+      <p>Find floating tags and branches in your workflows. Preview the resolved commits, then pin your actions with one command.</p>
+      <div class="buttons">
+        <a class="button solid" href="docs.html#install">Get started <span aria-hidden="true">→</span></a>
+        <a class="button" href="#playground">Try the scanner <span aria-hidden="true">↓</span></a>
+      </div>
+    </div>
+    <img class="diagram" src="pin.svg" width="580" height="516" alt="A pushpin holds a stack of workflow files at commit 3d3c42e.">
+  </section>
+  <section class="wrap demo" id="playground" aria-labelledby="try-title">
+    <div class="section-head">
+      <div>
+        <div class="eyebrow">01 / Playground</div>
+        <h2 id="try-title">Scan a workflow</h2>
+      </div>
+      <p>Edit the example or paste your own YAML.<br>Everything runs in this browser tab.</p>
+    </div>
+    <div class="workbench">
+      <div class="editor">
+        <div class="toolbar">
+          <label for="yaml"><span aria-hidden="true" class="prompt">&gt;_</span> workflow.yml</label>
+          <button id="reset" type="button">Reset example</button>
+        </div>
+        <div class="input-area">
+          <pre id="lines" aria-hidden="true"></pre>
+          <textarea id="yaml" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off" rows="10" aria-describedby="limit">name: Build
+on: push
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      - uses: ./.github/actions/test</textarea>
+        </div>
+        <div id="limit" class="limit">Local scan · 100,000 character limit</div>
+      </div>
+      <div class="results">
+        <div class="toolbar">Scan results <span class="signal" aria-hidden="true"></span></div>
+        <div id="status" aria-live="polite">Scanning…</div>
+        <ol id="findings" aria-label="Workflow references"></ol>
+        <noscript>Enable JavaScript for live results, or use <a href="docs.html">the CLI</a>.</noscript>
+      </div>
+    </div>
+    <p class="hint">The scanner checks reference format. Run <code>pinsha validate --strict-mode</code> to check commit availability on GitHub.</p>
+  </section>
+  <section class="wrap guide" id="quickstart">
+    <div class="eyebrow">02 / Quick start</div>
+    <div class="section-head">
+      <h2>From tag to commit</h2>
+      <a class="text-link" href="docs.html">Read the CLI guide <span aria-hidden="true">→</span></a>
+    </div>
+    <div class="example">
+      <div class="caption"><span>ci.yml</span><span>actions/checkout</span></div>
+      <pre><code><span class="minus">−  uses: actions/checkout@v7</span>
+<span class="plus">+  uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1</span></code></pre>
+    </div>
+    <div class="steps">
+      <h3>Install with Node.js 22.12+</h3>
+      <pre><code>npm install -D https://github.com/yochaiak/pinsha/releases/download/v1.0.0/pinsha-1.0.0.tgz</code></pre>
+      <h3>Review resolved commits</h3>
+      <pre><code>npx pinsha pin --dry-run</code></pre>
+      <h3>Apply and inspect the diff</h3>
+      <pre><code>npx pinsha pin
+git diff -- .github/workflows</code></pre>
+      <h3>Enforce full SHAs in CI</h3>
+      <pre><code>npx pinsha scan --strict-mode</code></pre>
+    </div>
+  </section>
+  <section class="support">
+    <div class="wrap">
+      <div>
+        <div class="eyebrow">03 / Support</div>
+        <h2>Keep Pinsha independent</h2>
+        <p>Sponsor Yochai Akoka to support ongoing work on YAML compatibility, GitHub integration tests and releases.</p>
+      </div>
+      <div class="buttons">
+        <a class="button solid" href="https://github.com/sponsors/yochaiak">Sponsor on GitHub <span aria-hidden="true">↗</span></a>
+        <a class="text-link" href="https://github.com/yochaiak/pinsha/blob/main/CONTRIBUTING.md">Contribute code</a>
+      </div>
+    </div>
+  </section>
+</main>
+<footer class="wrap">
+  <a class="brand" href="./"><img src="mark.svg" alt="" width="28" height="28">pinsha</a>
+  <a href="https://github.com/yochaiak/pinsha">GitHub</a>
+  <a href="https://github.com/yochaiak/pinsha/releases">Releases</a>
+  <a href="https://github.com/yochaiak/pinsha/security/policy">Security</a>
+  <a href="https://github.com/yochaiak/pinsha/blob/main/LICENSE">MIT License</a>
+</footer>
+</body>
+</html>

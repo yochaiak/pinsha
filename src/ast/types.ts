@@ -7,25 +7,22 @@
 export type YamlPath = Array<string | number>;
 
 export interface SourceSlice {
-	start: number; // byte offset in file
+	start: number; // UTF-16 code unit offset in source
 	end: number; // exclusive
 }
 
 export type ScalarStyle =
-	| "plain"
-	| "single"
-	| "double"
-	| "blockFolded"
-	| "blockLiteral";
+	"plain" | "single" | "double" | "blockFolded" | "blockLiteral";
 
 export interface YamlScalarBinding {
 	docIndex: number;
 	path: YamlPath;
-	nodeRange: SourceSlice; // includes quotes/comments
-	valueRange: SourceSlice; // the scalar's raw value only
+	nodeRange: SourceSlice; // scalar or alias, including quotes
+	valueRange: SourceSlice; // source span, excluding trailing comments
 	style: ScalarStyle;
 	isAlias: boolean;
 	anchorName?: string; // if defined at source
+	sharedOutsideUses?: boolean;
 	aliasTargetPath?: YamlPath; // where to edit instead
 	eol: "\n" | "\r\n";
 }

@@ -1,515 +1,279 @@
-/**
- * IR Builder - Builds Intermediate Representation from YAML AST
- * Extracts GitHub Actions from workflow files with precise position tracking
- */
-
 import {
 	type Document,
 	isAlias,
+	isMap,
 	isScalar,
+	isSeq,
+	type Scalar,
+	type YAMLError,
 	type YAMLMap,
-	type YAMLSeq,
 } from "yaml";
+import { parseActionString } from "../utils/action-key.js";
 import { offsetToPosition } from "../utils/position-mapper.js";
 import { classifyRef } from "../utils/ref-classifier.js";
+import { indexAliases } from "./alias-policy.js";
 import type { CachedDocument } from "./document-registry.js";
-import type {
-	ActionRef,
-	ScalarStyle,
-	SourceSlice,
-	YamlPath,
-	YamlScalarBinding,
-} from "./types.js";
+import type { ActionRef, ScalarStyle, YamlPath } from "./types.js";
 
-export class IRBuilder {
-	private actions: ActionRef[] = [];
-	private errors: string[] = [];
-	private anchors = new Map<string, YamlPath>(); // anchor name -> path
-	private content = "";
-	private eol: "\n" | "\r\n" = "\n";
-	private cachedDoc: CachedDocument | null = null;
+const styles: Record<Scalar.Type, ScalarStyle> = {
+	PLAIN: "plain",
+	QUOTE_SINGLE: "single",
+	QUOTE_DOUBLE: "double",
+	BLOCK_FOLDED: "blockFolded",
+	BLOCK_LITERAL: "blockLiteral",
+};
 
-	/**
-	 * Build IR from cached document
-	 */
-	build(cached: CachedDocument): { actions: ActionRef[]; errors: string[] } {
-		this.actions = [];
-		this.errors = [];
-		this.anchors.clear();
-		this.content = cached.content;
-		this.eol = cached.eol;
-		this.cachedDoc = cached;
-
-		// Process each document in the file (supports multi-doc YAML)
-		cached.docs.forEach((doc, docIndex) => {
-			try {
-				this.processDocument(doc, docIndex);
-			} catch (error) {
-				this.errors.push(
-					`Error processing document ${docIndex}: ${String(error)}`,
-				);
-			}
-		});
-
-		return { actions: this.actions, errors: this.errors };
-	}
-
-	/**
-	 * Process a single YAML document
-	 */
-	private processDocument(doc: Document.Parsed, docIndex: number): void {
-		if (!doc.contents) return;
-
-		const root = doc.contents;
-		// Check if root has a get method (is a YAMLMap)
-		if (!root || typeof root !== "object" || !("get" in root)) return;
-
-		// First pass: collect all anchors
-		this.collectAnchors(root, []);
-
-		// Process jobs
-		const jobs = (root as any).get("jobs");
-		if (jobs && jobs.items) {
-			this.processJobs(jobs, docIndex, ["jobs"]);
-		}
-	}
-
-	/**
-	 * Collect all anchors in the document for alias resolution
-	 */
-	private collectAnchors(node: any, path: YamlPath): void {
-		if (!node) return;
-
-		// Check if this node has an anchor
-		if (node.anchor) {
-			this.anchors.set(node.anchor, [...path]);
-		}
-
-		// Recursively collect anchors
-		if (node && node.items && Array.isArray(node.items)) {
-			// Check if it's a map (has key-value pairs) or sequence
-			if (node.items[0] && "key" in node.items[0]) {
-				// It's a map
-				for (const item of node.items) {
-					const key = item.key;
-					const value = item.value;
-					const keyStr = String((key as any).value || key);
-					this.collectAnchors(value, [...path, keyStr]);
-				}
-			} else {
-				// It's a sequence
-				node.items.forEach((item: any, index: number) => {
-					this.collectAnchors(item, [...path, index]);
-				});
-			}
-		}
-	}
-
-	/**
-	 * Process jobs section
-	 */
-	private processJobs(
-		jobs: YAMLMap,
-		docIndex: number,
-		basePath: YamlPath,
-	): void {
-		for (const item of jobs.items) {
-			const key = item.key;
-			const job = item.value;
-			const jobName = String((key as any).value || key);
-			const jobPath = [...basePath, jobName];
-
-			// Job value is also a YAMLMap in yaml v2
-			if (job && typeof job === "object" && "get" in job && "items" in job) {
-				// Check for reusable workflow (job-level uses)
-				const jobUsesPair = (job as any).items?.find(
-					(item: any) => item.key?.value === "uses" || item.key === "uses",
-				);
-
-				if (jobUsesPair && jobUsesPair.value) {
-					this.processUses(
-						jobUsesPair.value,
-						docIndex,
-						[...jobPath, "uses"],
-						"reusable-workflow",
-					);
-				}
-
-				// Process steps
-				const steps = (job as any).get("steps");
-				if (steps && steps.items && Array.isArray(steps.items)) {
-					this.processSteps(steps, docIndex, [...jobPath, "steps"]);
-				}
-			}
-		}
-	}
-
-	/**
-	 * Process steps array
-	 */
-	private processSteps(
-		steps: YAMLSeq,
-		docIndex: number,
-		basePath: YamlPath,
-	): void {
-		steps.items.forEach((step, index) => {
-			const stepPath = [...basePath, index];
-
-			// Steps items are directly YAMLMap objects in yaml v2
-			if (step && typeof step === "object" && "get" in step) {
-				// Find the uses pair to get the actual Scalar node with position info
-				const usesPair = (step as any).items?.find(
-					(item: any) => item.key?.value === "uses" || item.key === "uses",
-				);
-
-				if (usesPair && usesPair.value) {
-					// Pass the Scalar node which has position info
-					this.processUses(
-						usesPair.value,
-						docIndex,
-						[...stepPath, "uses"],
-						"step",
-					);
-				}
-			}
-		});
-	}
-
-	/**
-	 * Process a uses field (can be scalar or alias)
-	 */
-	private processUses(
-		uses: any,
-		docIndex: number,
-		path: YamlPath,
-		kind: ActionRef["kind"],
-	): void {
-		let binding: YamlScalarBinding;
-		let usesValue: string;
-		let isAliasRef = false;
-		let aliasTargetPath: YamlPath | undefined;
-		let anchorName: string | undefined;
-
-		// In yaml v2, we should get Scalar objects with position info
-		if (typeof uses === "string") {
-			// Fallback for string values (shouldn't happen with proper extraction)
-			usesValue = uses;
-			binding = this.createBinding(null, docIndex, path, usesValue);
-		} else if (uses && uses.value !== undefined && uses.srcToken) {
-			// This is a Scalar object from yaml v2
-			usesValue = String(uses.value);
-			binding = this.createBinding(uses, docIndex, path, usesValue);
-
-			// Check if this scalar has an anchor
-			if (uses.anchor) {
-				anchorName = uses.anchor;
-				if (anchorName) {
-					binding.anchorName = anchorName;
-				}
-			}
-		} else if (isAlias(uses)) {
-			// Handle alias - resolve to its anchor
-			isAliasRef = true;
-			const source = uses.source;
-			usesValue = source;
-
-			// Find the anchor this alias points to
-			const aliasName = (uses as any).source;
-			aliasTargetPath = this.anchors.get(aliasName);
-
-			// Create binding for the alias itself
-			binding = this.createBinding(uses, docIndex, path, usesValue);
-			binding.isAlias = true;
-			if (aliasTargetPath) {
-				binding.aliasTargetPath = aliasTargetPath;
-			}
-		} else if (isScalar(uses) && uses.value !== undefined) {
-			// Regular scalar value object
-			usesValue = String(uses.value);
-			binding = this.createBinding(uses, docIndex, path, usesValue);
-
-			// Check if this scalar has an anchor
-			if (uses.anchor) {
-				anchorName = uses.anchor;
-				if (anchorName) {
-					binding.anchorName = anchorName;
-				}
-			}
-		} else {
-			// Neither scalar nor alias - skip
-			return;
-		}
-
-		// Check for dynamic expressions
-		if (usesValue.includes("${{") && usesValue.includes("}}")) {
-			const position = this.cachedDoc?.lineCounter 
-				? offsetToPosition(binding.nodeRange.start, this.cachedDoc.lineCounter)
-				: { line: 1, column: 1 };
-			
-			const action: ActionRef = {
-				uses: usesValue,
-				kind: "dynamic",
-				owner: "dynamic",
-				repo: "expression",
-				refType: "dynamic",
-				isDynamic: true,
-				binding,
-				line: position.line,
-				column: position.column,
-				isAlias: isAliasRef,
-				...(anchorName && { anchorName }),
-			};
-			this.actions.push(action);
-			return;
-		}
-
-		// Parse the action reference
-		const parsed = this.parseActionString(usesValue, kind);
-		if (!parsed) return;
-
-		// Create the action reference with line/column
-		const position = this.cachedDoc?.lineCounter 
-			? offsetToPosition(binding.nodeRange.start, this.cachedDoc.lineCounter)
-			: { line: 1, column: 1 };
-		
-		const action: ActionRef = {
-			...parsed,
-			binding,
-			line: position.line,
-			column: position.column,
-			isAlias: isAliasRef,
-			...(anchorName && { anchorName }),
-		};
-
-		this.actions.push(action);
-	}
-
-	/**
-	 * Create binding information for a scalar/alias
-	 */
-	private createBinding(
-		node: any,
-		docIndex: number,
-		path: YamlPath,
-		value: string,
-	): YamlScalarBinding {
-		// For yaml v2, the node itself has range and srcToken
-		const srcToken = node?.srcToken;
-		const range = node?.range;
-
-		let nodeRange: SourceSlice;
-		let valueRange: SourceSlice;
-		let style: ScalarStyle = "plain";
-
-		if (range && Array.isArray(range) && range.length >= 2) {
-			// yaml v2 provides range as [start, end, ?]
-			nodeRange = {
-				start: range[0],
-				end: range[1],
-			};
-			// For scalar values, the value range is the same as node range
-			// (quotes are not included in the range)
-			valueRange = nodeRange;
-
-			// Determine style from node type
-			if (node?.type) {
-				switch (node.type) {
-					case "PLAIN":
-						style = "plain";
-						break;
-					case "QUOTE_SINGLE":
-						style = "single";
-						break;
-					case "QUOTE_DOUBLE":
-						style = "double";
-						break;
-					case "BLOCK_FOLDED":
-						style = "blockFolded";
-						break;
-					case "BLOCK_LITERAL":
-						style = "blockLiteral";
-						break;
-					default:
-						style = "plain";
-				}
-			}
-		} else if (srcToken && srcToken.offset !== undefined) {
-			// Use srcToken offset if range not available
-			const offset = srcToken.offset;
-			const len = value.length;
-			nodeRange = {
-				start: offset,
-				end: offset + len,
-			};
-			valueRange = nodeRange;
-		} else {
-			// No CST node - estimate positions
-			const searchStr = value;
-			const idx = this.content.indexOf(searchStr);
-			if (idx !== -1) {
-				nodeRange = { start: idx, end: idx + searchStr.length };
-				valueRange = nodeRange;
-			} else {
-				nodeRange = { start: 0, end: 0 };
-				valueRange = { start: 0, end: 0 };
-			}
-		}
-
-		return {
-			docIndex,
-			path,
-			nodeRange,
-			valueRange,
-			style,
-			isAlias: false,
-			eol: this.eol,
-		};
-	}
-
-	/**
-	 * Parse action string into components
-	 */
-	private parseActionString(
-		uses: string,
-		kind: ActionRef["kind"],
-	): Omit<ActionRef, "binding"> | null {
-		// Handle Docker actions
-		if (uses.startsWith("docker://")) {
-			const dockerSpec = this.parseDockerSpec(uses);
-			return {
-				uses,
-				kind: "docker",
-				owner: "docker",
-				repo: dockerSpec.name,
-				version: dockerSpec.tag,
-				sha: dockerSpec.digest,
-				refType: dockerSpec.digest
-					? "digest"
-					: dockerSpec.tag
-						? "tag"
-						: "unknown",
-				pinnedBy: dockerSpec.digest ? "digest" : null,
-			};
-		}
-
-		// Handle local actions
-		if (uses.startsWith("./") || uses.startsWith("../")) {
-			const isWorkflow = /\.(ya?ml)$/i.test(uses);
-			return {
-				uses,
-				kind: isWorkflow ? "local" : "local",
-				owner: "local",
-				repo: uses,
-				refType: "unknown",
-				pinnedBy: null,
-			};
-		}
-
-		// Parse GitHub actions: owner/repo[/path]@ref
-		const match = /^([^/]+)\/([^@]+)@(.+)$/.exec(uses);
-		if (!match) return null;
-
-		const [, owner, repoPath, ref] = match;
-
-		// Extract repo and subpath
-		const pathParts = repoPath ? repoPath.split("/") : [];
-		const subpath =
-			pathParts.length > 1 ? pathParts.slice(1).join("/") : undefined;
-
-		// Classify the ref using centralized classifier
-		const refInfo = this.classifyRefInfo(ref || "");
-
+function parseUses(
+	uses: string,
+	kind: "step" | "reusable-workflow",
+): Omit<ActionRef, "binding"> | null {
+	if (uses.includes("${{")) {
 		return {
 			uses,
-			kind,
-			owner: owner || "",
-			repo: repoPath || "",
-			...(subpath && { subpath }),
-			...refInfo,
-			pinnedBy: refInfo.sha ? "sha" : null,
+			kind: "dynamic",
+			owner: "dynamic",
+			repo: "expression",
+			isDynamic: true,
+			refType: "dynamic",
 		};
 	}
-
-	/**
-	 * Parse Docker image specification
-	 */
-	private parseDockerSpec(uses: string): {
-		name: string;
-		tag: string;
-		digest: string;
-	} {
+	if (
+		uses.startsWith("./") ||
+		uses.startsWith("../") ||
+		uses.startsWith("$/")
+	) {
+		return {
+			uses,
+			kind: "local",
+			owner: "local",
+			repo: uses,
+			refType: "unknown",
+			pinnedBy: null,
+		};
+	}
+	if (uses.startsWith("docker://")) {
 		const spec = uses.slice("docker://".length);
-		const match =
-			/^(?<name>[^@:]+(?:\/[^@:]+)*)(?::(?<tag>[^@]+))?(?<digest>@sha256:[a-f0-9]{64})?$/i.exec(
-				spec,
-			);
+		const [image, digest] = spec.split("@");
+		if (!image) return null;
+		// A registry can include a port before the image name.
+		const colon = image.lastIndexOf(":");
+		const hasTag = colon > image.lastIndexOf("/");
+		const pinned = digest && classifyRef(digest).type === "digest";
+		return {
+			uses,
+			kind: "docker",
+			owner: "docker",
+			repo: hasTag ? image.slice(0, colon) : image,
+			...(hasTag && { version: image.slice(colon + 1) }),
+			...(pinned && { sha: digest }),
+			refType: pinned ? "digest" : hasTag ? "tag" : "unknown",
+			pinnedBy: pinned ? "digest" : null,
+		};
+	}
+	const parts = parseActionString(uses);
+	if (!parts) return null;
+	const { owner, repo, subpath, ref } = parts;
+	const info = classifyRef(ref);
+	const base = {
+		uses,
+		kind,
+		owner,
+		repo: subpath ? `${repo}/${subpath}` : repo,
+		...(subpath && { subpath }),
+	};
+	if (info.type === "sha") {
+		return { ...base, sha: info.normalized, refType: "sha", pinnedBy: "sha" };
+	}
+	// Keep the literal ref for lookups, including case and any explicit namespace.
+	if (info.type === "tag")
+		return { ...base, version: ref, refType: "tag", pinnedBy: null };
+	return {
+		...base,
+		ref,
+		refType: info.type === "branch" ? "branch" : "unknown",
+		pinnedBy: null,
+	};
+}
 
-		if (!match?.groups) {
-			return { name: spec, tag: "", digest: "" };
+export class IRBuilder {
+	build(cached: CachedDocument): { actions: ActionRef[]; errors: string[] } {
+		const actions: ActionRef[] = [];
+		const errors: string[] = [];
+		// Avoid copying source lines (which can contain secrets) to CI output.
+		const diagnostic = (error: YAMLError) => {
+			const { line, column } = offsetToPosition(
+				error.pos[0],
+				cached.lineCounter,
+			);
+			return `YAML ${error.code} at line ${line}, column ${column}: ${error.message}`;
+		};
+		if ("empty" in cached.docs)
+			errors.push(...cached.docs.errors.map(diagnostic));
+
+		cached.docs.forEach((doc, docIndex) => {
+			if (doc.errors.length) {
+				errors.push(...doc.errors.map(diagnostic));
+				return;
+			}
+			try {
+				this.processDocument(doc, docIndex, cached, actions);
+			} catch (error) {
+				errors.push(
+					`Document ${docIndex + 1}: ${error instanceof Error ? error.message : String(error)}`,
+				);
+			}
+		});
+		return { actions, errors };
+	}
+
+	private processDocument(
+		doc: Document.Parsed,
+		docIndex: number,
+		cached: CachedDocument,
+		actions: ActionRef[],
+	) {
+		if (!isMap(doc.contents)) return;
+		const aliases = cached.content.includes("*")
+			? indexAliases(doc)
+			: undefined;
+		const resolve = (value: unknown) =>
+			isAlias(value) ? aliases?.get(value) : value;
+		/** Match workflow keys without matching user data such as with.uses or run scripts. */
+		function field(map: YAMLMap, name: string): unknown {
+			let result: unknown;
+			for (const { key: rawKey, value } of map.items) {
+				const key = resolve(rawKey);
+				if (
+					!isScalar(key) ||
+					typeof key.value !== "string" ||
+					key.value.toLowerCase() !== name
+				)
+					continue;
+				if (result !== undefined) throw new Error(`Duplicate ${name} key`);
+				result = value;
+			}
+			return result;
 		}
 
-		return {
-			name: match.groups.name || spec,
-			tag: match.groups.tag || "",
-			digest: match.groups.digest || "",
-		};
-	}
+		// Track node identity, never just the anchor name. Aliased collections can
+		// point at each other, but each source mapping needs scanning only once.
+		const seen = new Set<unknown>();
+		const sources = new Map<Scalar, ActionRef>();
 
-	/**
-	 * Classify a ref using centralized classifier
-	 */
-	private classifyRefInfo(ref: string): {
-		ref?: string;
-		version?: string;
-		sha?: string;
-		refType: ActionRef["refType"];
-	} {
-		const classification = classifyRef(ref);
+		function readUses(
+			map: YAMLMap,
+			path: YamlPath,
+			kind: "step" | "reusable-workflow",
+			inherited: boolean,
+		) {
+			const raw = field(map, "uses");
+			if (raw === undefined) return;
+			const scalar = resolve(raw);
+			if (
+				!isScalar(scalar) ||
+				typeof scalar.value !== "string" ||
+				!scalar.range
+			) {
+				throw new Error(`Expected a string at ${path.join(".")}.uses`);
+			}
+			const uses = scalar.value.trim();
+			const parsed = parseUses(uses, kind);
+			if (!parsed)
+				throw new Error(
+					`Invalid action reference at ${path.join(".")}.uses. Expected owner/repo@ref`,
+				);
 
-		// Map classification to ActionRef structure
-		switch (classification.type) {
-			case "sha":
-				return {
-					sha: classification.normalized,
-					refType: "sha",
-				};
+			const isAliasRef = inherited || isAlias(raw);
+			const source = isAlias(raw) ? raw : scalar;
+			const [start, end] = source.range ?? scalar.range;
+			const usesPath = [...path, "uses"];
+			const aliasTargetPath = sources.get(scalar)?.binding.path;
+			if (isAlias(raw)) aliases?.delete(raw);
+			const range = { start, end };
 
-			case "short-sha":
-				// Keep short SHA as unknown - cannot expand without API
-				return {
-					ref: classification.normalized,
-					refType: "unknown",
-				};
+			const action: ActionRef = {
+				...parsed,
+				...offsetToPosition(start, cached.lineCounter),
+				binding: {
+					docIndex,
+					path: usesPath,
+					nodeRange: range,
+					valueRange: range,
+					style: styles[scalar.type ?? "PLAIN"],
+					eol: cached.eol,
+					isAlias: isAliasRef,
+					...(aliasTargetPath && { aliasTargetPath }),
+					...(scalar.anchor && { anchorName: scalar.anchor }),
+				},
+				isAlias: isAliasRef,
+				...(scalar.anchor && { anchorName: scalar.anchor }),
+			};
+			if (scalar.anchor && !isAliasRef) sources.set(scalar, action);
+			actions.push(action);
+		}
 
-			case "tag":
-				return {
-					version: classification.normalized,
-					refType: "tag",
-				};
+		function readSteps(map: YAMLMap, path: YamlPath, inherited: boolean) {
+			const rawSteps = field(map, "steps");
+			if (rawSteps === undefined) return;
+			const steps = resolve(rawSteps);
+			if (!isSeq(steps))
+				throw new Error(`Expected a sequence at ${path.join(".")}.steps`);
+			if (seen.has(steps)) return;
+			seen.add(steps);
+			steps.items.forEach((rawStep, index) => {
+				const step = resolve(rawStep);
+				if (!isMap(step))
+					throw new Error(
+						`Expected a mapping at ${path.join(".")}.steps.${index}`,
+					);
+				if (seen.has(step)) return;
+				seen.add(step);
+				readUses(
+					step,
+					[...path, "steps", index],
+					"step",
+					inherited || isAlias(rawSteps) || isAlias(rawStep),
+				);
+			});
+		}
 
-			case "branch":
-				return {
-					ref: classification.normalized,
-					refType: "branch",
-				};
+		const rawJobs = field(doc.contents, "jobs");
+		if (rawJobs !== undefined) {
+			const jobs = resolve(rawJobs);
+			if (!isMap(jobs)) throw new Error("Expected a jobs mapping");
+			for (const { key, value } of jobs.items) {
+				const job = resolve(value);
+				if (!isScalar(key) || !isMap(job))
+					throw new Error("Expected a job mapping under jobs");
+				if (seen.has(job)) continue;
+				seen.add(job);
+				const path = ["jobs", String(key.value)];
+				const inherited = isAlias(rawJobs) || isAlias(value);
+				readUses(job, path, "reusable-workflow", inherited);
+				readSteps(job, path, inherited);
+			}
+		}
+		// Composite action manifests use runs.steps instead of jobs.<id>.steps.
+		const rawRuns = field(doc.contents, "runs");
+		const runs = resolve(rawRuns);
+		if (isMap(runs)) {
+			const using = resolve(field(runs, "using"));
+			if (
+				isScalar(using) &&
+				String(using.value).toLowerCase() === "composite"
+			) {
+				readSteps(runs, ["runs"], isAlias(rawRuns));
+			}
+		}
 
-			case "digest":
-				return {
-					sha: classification.normalized,
-					refType: "digest",
-				};
-
-			case "dynamic":
-				return {
-					ref: classification.value,
-					refType: "dynamic",
-				};
-
-			default:
-				return {
-					ref: classification.value,
-					refType: "unknown",
-				};
+		// Any remaining aliases are outside uses fields. Editing a shared
+		// scalar anchor would silently change a run script, input or env value.
+		if (aliases) {
+			for (const target of aliases.values()) {
+				if (!isScalar(target)) continue;
+				const source = sources.get(target);
+				if (source) source.binding.sharedOutsideUses = true;
+			}
 		}
 	}
 }

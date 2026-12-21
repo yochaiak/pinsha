@@ -1,9 +1,3 @@
-export interface WorkflowFile {
-	path: string;
-	content: string;
-	name: string;
-}
-
 export interface GitHubAction {
 	uses: string;
 	owner: string;
@@ -17,6 +11,7 @@ export interface GitHubAction {
 	subpath?: string;
 	kind?:
 		| "step"
+		| "local"
 		| "reusable-workflow"
 		| "docker"
 		| "local-action"
@@ -50,7 +45,7 @@ export interface ScanReport {
 	totalPinned: number;
 	results: Array<ScanResult>;
 	summary: {
-		securityScore: number;
+		pinCoverage: number | null;
 		recommendations: Array<string>;
 	};
 }
@@ -77,13 +72,11 @@ export interface ConfigOptions {
 	githubToken?: string | undefined;
 	excludeActions?: Array<string>;
 	includeOnlyActions?: Array<string>;
-	outputFormat?: "json" | "markdown" | "console" | "html";
+	outputFormat?: "json" | "markdown" | "console";
 	outputFile?: string;
 	dryRun?: boolean;
 	verbose?: boolean;
 	ignoreFiles?: Array<string>;
-	autoFix?: boolean;
-	validateOnly?: boolean;
 	strictMode?: boolean;
 	maxConcurrency?: number;
 	// Git resolver options

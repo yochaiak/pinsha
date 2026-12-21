@@ -7,19 +7,19 @@ jobs:
     steps:
       # Pinned
       - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11
-      
+
       # Unpinned - using tag
       - uses: actions/setup-node@v4
-      
+
       # Unpinned - using branch
       - uses: actions/cache@main
-      
+
       # Short SHA (invalid) - using tag instead for tests
       - uses: actions/upload-artifact@v3
-      
+
       # YAML anchor
       - &deploy
         uses: actions/deploy-pages@v4
-      
+
       # YAML alias
       - <<: *deploy

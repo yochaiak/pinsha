@@ -1,63 +1,67 @@
-import type { ScanReport } from "../types/index.js";
+import type { GitHubAction, ScanReport } from "../types/index.js";
 
-export interface ReportMetrics {
-	securityScore: number;
-	recommendations: Array<string>;
+export function actionStatus(action: GitHubAction) {
+	switch (action.kind) {
+		case "docker":
+		case "local":
+		case "local-action":
+		case "local-reusable-workflow":
+			return "Skipped";
+		case "dynamic":
+			return "Unpinned (dynamic)";
+	}
+	if (action.isDynamic) return "Unpinned (dynamic)";
+	return action.sha && /^[a-f0-9]{40}$/i.test(action.sha)
+		? "Pinned"
+		: "Unpinned";
 }
 
-export function calculateSecurityScore(report: ScanReport): number {
-	const totalActions = report.totalActions;
-	if (totalActions === 0) return 100;
-
-	const pinnedPercentage = (report.totalPinned / totalActions) * 100;
-
-	const pinnedScore = pinnedPercentage * 0.5;
-
-	return Math.max(0, Math.min(100, Math.round(pinnedScore)));
-}
-
-export function generateRecommendations(report: ScanReport): Array<string> {
-	const recommendations: Array<string> = [];
-	const { totalActions, totalPinned } = report;
-
-	const unpinnedCount = totalActions - totalPinned;
-	if (unpinnedCount > 0) {
+export function getMetrics(
+	report: Pick<ScanReport, "results" | "totalPinned" | "totalUnpinned">,
+): ScanReport["summary"] {
+	const { results, totalUnpinned, totalPinned } = report;
+	const total = totalPinned + totalUnpinned;
+	if (results.some((result) => result.parseErrors?.length)) {
+		return {
+			pinCoverage: null,
+			recommendations: ["Fix the workflow parse errors and scan again."],
+		};
+	}
+	if (total === 0) {
+		return {
+			pinCoverage: null,
+			recommendations: [
+				"No remote actions found. Check the workflow path and filters.",
+			],
+		};
+	}
+	const recommendations: string[] = [];
+	if (totalUnpinned) {
+		const dynamic = results.reduce(
+			(count, result) =>
+				count +
+				result.actions.filter(
+					(action) => actionStatus(action) === "Unpinned (dynamic)",
+				).length,
+			0,
+		);
+		if (totalUnpinned > dynamic) {
+			recommendations.push(
+				"Preview changes with 'pinsha pin --dry-run' and review the resolved commits.",
+			);
+		}
+		if (dynamic)
+			recommendations.push(
+				"Review dynamic references manually. Pinsha cannot resolve them.",
+			);
+	} else {
 		recommendations.push(
-			`⚠️  High Priority: ${unpinnedCount} unpinned action${unpinnedCount > 1 ? "s" : ""}. Run 'pinsha pin' to secure them.`,
+			"Run 'pinsha validate' to check that GitHub can resolve the pinned commits.",
 		);
 	}
-
-	if (totalPinned > 0 && totalPinned < totalActions) {
-		const pinnedPercentage = Math.round((totalPinned / totalActions) * 100);
-		recommendations.push(
-			`📊 Progress: ${pinnedPercentage}% of actions are pinned. Consider implementing an org-wide pinning policy.`,
-		);
-	}
-
-	if (recommendations.length === 0) {
-		recommendations.push("✅ Excellent! All actions are pinned and secure.");
-	}
-
-	return recommendations;
-}
-
-export function getMetrics(report: ScanReport): ReportMetrics {
-	return {
-		securityScore: calculateSecurityScore(report),
-		recommendations: generateRecommendations(report),
-	};
-}
-
-export function formatTimestamp(timestamp: string | Date): string {
-	const date = typeof timestamp === "string" ? new Date(timestamp) : timestamp;
-	return date.toISOString();
-}
-
-export function escapeMarkdown(text: string): string {
-	return text.replace(/([\\`*_{}[\]()#+\-.!|])/g, "\\$1");
-}
-
-export function truncateText(text: string, maxLength: number): string {
-	if (text.length <= maxLength) return text;
-	return text.substring(0, maxLength - 3) + "...";
+	// Reserve 100% for complete coverage, even in very large repositories.
+	const pinCoverage = totalUnpinned
+		? Math.min(99.9, Math.round((totalPinned / total) * 1000) / 10)
+		: 100;
+	return { pinCoverage, recommendations };
 }

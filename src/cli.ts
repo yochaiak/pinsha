@@ -1,244 +1,131 @@
-#!/usr/bin/env node
-import * as fs from "node:fs/promises";
-import { Command, InvalidArgumentError } from "commander";
-import { initCommand } from "./commands/init.js";
-import { pinCommand } from "./commands/pin.js";
-import { scanCommand } from "./commands/scan.js";
-import { validateCommand } from "./commands/validate.js";
-import { ConfigLoader } from "./config/config-loader.js";
+import { getPackageMetadata } from "./utils/version.js";
+import { Command, Option } from "commander";
 import type { CLIOptions } from "./types/index.js";
 
-const OUTPUT_FORMATS = ["json", "markdown", "console", "html"] as const;
-type OutputFmt = (typeof OUTPUT_FORMATS)[number];
-
-function assertOutputFormat(v: string): OutputFmt {
-	if (!OUTPUT_FORMATS.includes(v as OutputFmt)) {
-		throw new InvalidArgumentError(
-			`Invalid output format "${v}". Choose one of: ${OUTPUT_FORMATS.join(", ")}`,
-		);
-	}
-	return v as OutputFmt;
+async function optionsFor(command: Command): Promise<CLIOptions> {
+	const {
+		config,
+		gitResolver,
+		includePrRefs,
+		unsafeAllowInsecureSsl,
+		unsafeAllowInsecureSsh,
+		...flags
+	} = command.optsWithGlobals();
+	const { loadOptions } = await import("./config/config-loader.js");
+	return loadOptions(config, {
+		...flags,
+		...(gitResolver === false && { useGitResolverFirst: false }),
+		...(includePrRefs && { includePRRefs: true }),
+		...(unsafeAllowInsecureSsl && { unsafeAllowInsecureSSL: true }),
+		...(unsafeAllowInsecureSsh && { unsafeAllowInsecureSSH: true }),
+	});
 }
 
-async function readPkg(): Promise<{ version: string; description: string }> {
-	// Safe in ESM with TS/Node: keeps working when bundled to dist/
-	const txt = await fs.readFile(
-		new URL("../package.json", import.meta.url),
-		"utf-8",
-	);
-	return JSON.parse(txt) as { version: string; description: string };
-}
-
-function mergeOptions(
-	parent: Record<string, unknown>,
-	cmd: Record<string, unknown>,
-	cfg: Partial<CLIOptions>,
-): CLIOptions {
-	// Precedence: config < command flags < parent/global flags/env
-	const githubToken =
-		(parent["githubToken"] as string | undefined) ??
-		process.env.GITHUB_TOKEN ??
-		cfg.githubToken;
-	return {
-		...cfg,
-		...cmd,
-		...parent,
-		githubToken,
-	};
-}
-
+// Keep network clients out of the help, init and scan startup paths.
 export async function setupCLI(): Promise<Command> {
-	const pkg = await readPkg();
-	const program = new Command();
-
-	program
+	const pkg = await getPackageMetadata();
+	const program = new Command()
 		.name("pinsha")
 		.description(pkg.description)
 		.version(pkg.version)
-		.option("-c, --config <path>", "Path to configuration file")
-		.option("--github-token <token>", "GitHub personal access token")
-		.option("-v, --verbose", "Enable verbose output", false)
+		.option("-c, --config <path>", "Load a YAML or JSON configuration file")
+		.option("-v, --verbose", "Print diagnostics to stderr")
+		.option("--github-token <token>", "GitHub token (prefer GITHUB_TOKEN)")
 		.option(
-			"--git-protocol <protocol>",
-			"Git protocol to use (https or ssh)",
-			"https",
+			"--max-concurrency <n>",
+			"Parallel lookups, 1 to 32 (default 5)",
+			Number,
 		)
-		.option(
-			"--ssh-key-path <path>",
-			"Path to SSH private key for git operations",
+		.addOption(
+			new Option("--git-protocol <protocol>", "Git transport for pin").choices([
+				"https",
+				"ssh",
+			]),
 		)
-		.option("--known-hosts-path <path>", "Path to known_hosts file for SSH")
-		.option(
-			"--include-pr-refs",
-			"Include pull request refs in resolution",
-			false,
-		)
+		.option("--ssh-key-path <path>", "SSH identity file")
+		.option("--known-hosts-path <path>", "SSH known_hosts file")
+		.option("--include-pr-refs", "Allow resolution of GitHub pull request refs")
+		.option("--no-git-resolver", "Use only the GitHub API to resolve refs")
 		.option(
 			"--unsafe-allow-insecure-ssl",
-			"Allow insecure SSL connections (not recommended)",
-			false,
+			"Disable Git TLS verification (unsafe)",
 		)
 		.option(
 			"--unsafe-allow-insecure-ssh",
-			"Allow insecure SSH connections (not recommended)",
-			false,
+			"Disable SSH host key verification (unsafe)",
 		)
-		.option(
-			"--no-git-resolver",
-			"Disable git resolver and use GitHub API only",
-			false,
-		)
+		.configureHelp({ showGlobalOptions: true })
 		.showHelpAfterError()
-		.allowUnknownOption(false)
 		.addHelpText(
 			"after",
 			`
 Examples:
-  # Scan with defaults
-  pinsha scan
-
-  # Scan, save markdown to file
+  pinsha scan --strict-mode
   pinsha scan -o markdown -f report.md
-
-  # Pin actions in a custom workflows dir (dry-run)
-  pinsha pin -w .github/workflows --dry-run
-
-  # Validate and fail CI if issues found
+  pinsha pin --dry-run
   pinsha validate --strict-mode
+  pinsha scan -c .pinsha.yml
 `,
 		);
 
-	// Shared loader
-	async function loadConfigMaybe(path?: string): Promise<Partial<CLIOptions>> {
-		if (!path) return {};
-		const loader = new ConfigLoader();
-		return loader.loadConfig(path);
+	function workflows(name: string, description: string) {
+		return program
+			.command(name)
+			.description(description)
+			.option(
+				"-w, --workflows-path <path>",
+				"Workflow directory (default .github/workflows)",
+			)
+			.option(
+				"--exclude-actions <patterns...>",
+				"Skip matching owner/repo patterns",
+			)
+			.option(
+				"--include-only-actions <patterns...>",
+				"Limit to matching owner/repo patterns",
+			);
 	}
-
-	program
-		.command("scan")
-		.description(
-			"Scan GitHub Actions workflows for unpinned actions",
+	workflows("scan", "Report floating references without contacting GitHub")
+		.addOption(
+			new Option("-o, --output-format <format>", "Report format").choices([
+				"console",
+				"json",
+				"markdown",
+			]),
 		)
-		.option(
-			"-w, --workflows-path <path>",
-			"Path to workflows directory",
-			".github/workflows",
-		)
-		.option(
-			"-o, --output-format <format>",
-			`Output format (${OUTPUT_FORMATS.join("|")})`,
-			assertOutputFormat,
-			"console",
-		)
-		.option("-f, --output-file <path>", "Output file path")
-		.option(
-			"--max-concurrency <n>",
-			"Limit concurrent API calls",
-			(v) => Number(v),
-			undefined,
-		)
-		.option("--exclude-actions <actions...>", "Actions to exclude from scanning")
-		.option(
-			"--include-only-actions <actions...>",
-			"Only scan these specific actions",
-		)
-		.action(async (cmdOpts) => {
-			const parent = program.opts();
-			const cfg = await loadConfigMaybe(parent["config"] as string | undefined);
-			const merged: CLIOptions = mergeOptions(parent, cmdOpts, cfg);
-			await scanCommand(merged);
+		.option("-f, --output-file <path>", "Write the report to a file")
+		.option("--strict-mode", "Fail if any remote references are unpinned")
+		.action(async (_, cmd) => {
+			const options = await optionsFor(cmd);
+			const { scanCommand } = await import("./commands/scan.js");
+			await scanCommand(options);
 		});
-
-	program
-		.command("pin")
+	workflows("pin", "Resolve tags and branches to full commit SHAs in place")
 		.alias("fix")
-		.description("Pin all unpinned GitHub Actions to their current SHA")
-		.option(
-			"-w, --workflows-path <path>",
-			"Path to workflows directory",
-			".github/workflows",
-		)
-		.option(
-			"-d, --dry-run",
-			"Show what would be changed without making changes",
-			false,
-		)
-		.option("--exclude-actions <actions...>", "Actions to exclude from pinning")
-		.option(
-			"--include-only-actions <actions...>",
-			"Only pin these specific actions",
-		)
-		.action(async (cmdOpts) => {
-			const parent = program.opts();
-			const cfg = await loadConfigMaybe(parent["config"] as string | undefined);
-			const merged: CLIOptions = mergeOptions(parent, cmdOpts, cfg);
-			await pinCommand(merged);
+		.option("-d, --dry-run", "Show planned edits without writing workflows")
+		.action(async (_, cmd) => {
+			const options = await optionsFor(cmd);
+			const { pinCommand } = await import("./commands/pin.js");
+			await pinCommand(options);
 		});
-
-	program
-		.command("validate")
-		.description("Validate that all actions are properly pinned")
-		.option(
-			"-w, --workflows-path <path>",
-			"Path to workflows directory",
-			".github/workflows",
-		)
-		.option("--strict-mode", "Exit with error code if any issues found", false)
-		.action(async (cmdOpts) => {
-			const parent = program.opts();
-			const cfg = await loadConfigMaybe(parent["config"] as string | undefined);
-			const merged: CLIOptions = mergeOptions(parent, cmdOpts, cfg);
-			await validateCommand(merged);
+	workflows("validate", "Check full commit SHAs against the GitHub API")
+		.option("--strict-mode", "Fail on unpinned or unverifiable references")
+		.action(async (_, cmd) => {
+			const options = await optionsFor(cmd);
+			const { validateCommand } = await import("./commands/validate.js");
+			await validateCommand(options);
 		});
-
 	program
 		.command("init")
-		.description("Initialize a pinsha configuration file")
-		.option(
-			"--format <format>",
-			"Configuration file format (json|yaml)",
-			"yaml",
+		.description("Create a configuration file in the current directory")
+		.addOption(
+			new Option("--format <format>", "Configuration format")
+				.choices(["yaml", "json"])
+				.default("yaml"),
 		)
-		.action(async (options: { format: "json" | "yaml" }) => {
-			await initCommand(options);
+		.action(async (opts) => {
+			const { initCommand } = await import("./commands/init.js");
+			await initCommand(opts.format);
 		});
-
 	return program;
-}
-
-// Only run if this is the main module
-if (import.meta.url === `file://${process.argv[1]}`) {
-	try {
-		const cli = await setupCLI();
-		await cli.parseAsync(process.argv);
-	} catch (error) {
-		// Handle different error types
-		if (error && typeof error === 'object' && 'code' in error) {
-			const errorCode = (error as any).code;
-			
-			// Handle specific Commander.js errors
-			if (errorCode === 'commander.unknownCommand') {
-				// Commander already shows help, just exit
-				process.exitCode = 1;
-			} else if (errorCode === 'commander.invalidArgument') {
-				// Commander shows the error, just exit
-				process.exitCode = 1;
-			} else if (errorCode === 'commander.help') {
-				// Help was displayed, exit cleanly
-				process.exitCode = 0;
-			} else {
-				// Unknown error code
-				const msg = 'message' in error ? (error as any).message : String(error);
-				console.error(`Error: ${msg}`);
-				process.exitCode = 1;
-			}
-		} else {
-			// Generic error handling
-			const message = error instanceof Error ? error.message : String(error);
-			console.error(`Error: ${message}`);
-			console.error(`\nRun 'pinsha --help' for usage information.`);
-			process.exitCode = 1;
-		}
-	}
 }

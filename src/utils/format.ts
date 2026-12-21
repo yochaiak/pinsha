@@ -1,72 +1,23 @@
-/**
- * Utilities for handling output formats
- */
-
-export type OutputFormat = "json" | "markdown" | "console" | "html";
-export type NormalizedFormat = "json" | "markdown" | "console";
-
-const VALID_FORMATS: Array<OutputFormat> = [
-	"json",
-	"markdown",
-	"console",
-	"html",
-];
-const DEFAULT_FORMAT: NormalizedFormat = "console";
-
-/**
- * Normalizes output format, converting 'html' to 'markdown' and validating input
- * @param format The requested output format
- * @returns The normalized format
- */
-export function normalizeOutputFormat(
-	format: string | undefined,
-): NormalizedFormat {
-	if (!format) {
-		return DEFAULT_FORMAT;
-	}
-
-	const lowerFormat = format.toLowerCase();
-
-	if (!VALID_FORMATS.includes(lowerFormat as OutputFormat)) {
-		return DEFAULT_FORMAT;
-	}
-
-	// HTML is rendered as markdown
-	if (lowerFormat === "html") {
-		return "markdown";
-	}
-
-	return lowerFormat as NormalizedFormat;
+/** Keep workflow data on a single line in terminals and CI logs. */
+export function inlineText(value: string): string {
+	return value.replace(
+		/[\p{Cc}\p{Bidi_Control}\u2028\u2029]/gu,
+		(char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+	);
 }
 
-/**
- * Checks if a format string is valid
- * @param format The format to check
- * @returns True if the format is valid
- */
-export function isValidFormat(format: string): format is OutputFormat {
-	return VALID_FORMATS.includes(format.toLowerCase() as OutputFormat);
+/** Render a workflow-controlled value as a single GitHub Markdown code span. */
+export function markdownCode(value: string): string {
+	const text = inlineText(value).replace(/\|/g, "\\|");
+	// A closing fence must be longer than every run of backticks in the value.
+	const length = (text.match(/`+/g) ?? []).reduce(
+		(max, run) => Math.max(max, run.length),
+		0,
+	);
+	const fence = "`".repeat(length + 1);
+	return `${fence} ${text} ${fence}`;
 }
 
-/**
- * Gets a user-friendly format name for display
- * @param format The format
- * @returns Display name
- */
-export function getFormatDisplayName(
-	format: OutputFormat | NormalizedFormat,
-): string {
-	switch (format) {
-		case "json":
-			return "JSON";
-		case "markdown":
-			return "Markdown";
-		case "console":
-			return "Console";
-		case "html":
-			return "HTML (Markdown)";
-		default:
-			// TypeScript exhaustiveness check - should never reach here
-			return "Unknown";
-	}
+export function formatCoverage(coverage: number | null): string {
+	return coverage === null ? "N/A" : `${coverage}%`;
 }

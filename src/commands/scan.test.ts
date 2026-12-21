@@ -1,155 +1,244 @@
-import { describe, it, expect } from "vitest";
 import * as fs from "node:fs/promises";
-import * as path from "node:path";
-import { ScanCommand } from "./scan.js";
-import type { CLIOptions } from "../types/index.js";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ScanCommand, scanCommand } from "./scan.js";
 
-describe("ScanCommand", () => {
-	const fixturesPath = path.join(process.cwd(), "tests/fixtures/workflows");
-	
-	describe("smoke tests", () => {
-		it("should scan unpinned workflow and find issues", async () => {
-			const options: CLIOptions = {
-				workflowsPath: fixturesPath,
-				outputFormat: "json",
-				verbose: false,
-			};
+const SHA = "f".repeat(40);
+const workflow = `jobs:
+  build:
+    steps:
+      - uses: org/task@${SHA}
+      - uses: other/tool@v2
+      - uses: ./local
+      - uses: docker://alpine:latest
+`;
 
-			const command = new ScanCommand(options);
-			const result = await command.execute();
+describe("scan", () => {
+	let workflowsPath: string;
+	let file: string;
+	const savedExitCode = process.exitCode;
 
-			expect(result.success).toBe(true);
-			expect(result.data.totalFiles).toBeGreaterThan(0);
-			expect(result.data.totalUnpinned).toBeGreaterThan(0);
-			expect(result.data.totalActions).toBeGreaterThan(0);
+	beforeEach(async () => {
+		workflowsPath = await fs.mkdtemp(join(tmpdir(), "pinsha-scan-"));
+		file = join(workflowsPath, "ci.yml");
+		await fs.writeFile(file, workflow);
+		vi.spyOn(console, "log").mockImplementation(() => {});
+		vi.spyOn(console, "error").mockImplementation(() => {});
+	});
+
+	afterEach(async () => {
+		process.exitCode = savedExitCode;
+		vi.restoreAllMocks();
+		await fs.rm(workflowsPath, { recursive: true, force: true });
+	});
+
+	it("keeps stdout parseable in verbose mode and reports exact coverage", async () => {
+		await scanCommand({
+			workflowsPath,
+			verbose: true,
+			outputFormat: "json",
+			githubToken: "private-test-token",
 		});
-
-		it("should scan pinned workflow and find no issues", async () => {
-			const options: CLIOptions = {
-				workflowsPath: fixturesPath,
-				outputFormat: "json",
-				verbose: false,
-				includeOnlyActions: ["actions/checkout", "actions/setup-node"],
-			};
-
-			const command = new ScanCommand(options);
-			const result = await command.execute();
-
-			expect(result.success).toBe(true);
-			expect(result.data.totalPinned).toBeGreaterThan(0);
+		expect(process.exitCode).toBe(0);
+		const stdout = vi.mocked(console.log).mock.calls.flat().join("\n");
+		const output = JSON.parse(stdout);
+		expect(output).toMatchObject({
+			schemaVersion: "2.0.0",
+			generator: { name: "pinsha" },
+			metadata: { pinCoverage: 50 },
+			report: {
+				totalFiles: 1,
+				totalActions: 4,
+				totalUnpinned: 1,
+				totalPinned: 1,
+				summary: { pinCoverage: 50 },
+			},
 		});
-
-		it("should generate JSON output", async () => {
-			const outputFile = path.join(process.cwd(), "test-output.json");
-			
-			const options: CLIOptions = {
-				workflowsPath: fixturesPath,
-				outputFormat: "json",
-				outputFile,
-				verbose: false,
-			};
-
-			const command = new ScanCommand(options);
-			const result = await command.execute();
-
-			expect(result.success).toBe(true);
-			
-			// Check file was created
-			const content = await fs.readFile(outputFile, "utf-8");
-			const json = JSON.parse(content);
-			expect(json).toHaveProperty("schemaVersion");
-			expect(json).toHaveProperty("report");
-			expect(json.report).toHaveProperty("totalFiles");
-			expect(json.report).toHaveProperty("totalActions");
-			expect(json.report).toHaveProperty("results");
-
-			// Cleanup
-			await fs.unlink(outputFile).catch(() => {});
+		expect(output.report.results[0].actions[1]).toMatchObject({
+			uses: "other/tool@v2",
+			line: 5,
 		});
+		expect(console.error).toHaveBeenCalled();
+		expect(vi.mocked(console.error).mock.calls.flat().join(" ")).not.toContain(
+			"private-test-token",
+		);
+	});
 
-		it("should generate Markdown output", async () => {
-			const outputFile = path.join(process.cwd(), "test-output.md");
-			
-			const options: CLIOptions = {
-				workflowsPath: fixturesPath,
-				outputFormat: "markdown",
-				outputFile,
-				verbose: false,
-			};
-
-			const command = new ScanCommand(options);
-			const result = await command.execute();
-
-			expect(result.success).toBe(true);
-			
-			// Check file was created
-			const content = await fs.readFile(outputFile, "utf-8");
-			expect(content).toContain("Pinsha Security Scan Report");
-			expect(content).toContain("Summary");
-
-			// Cleanup
-			await fs.unlink(outputFile).catch(() => {});
+	it("fails strict mode, preserves the report and supports nested output paths", async () => {
+		const outputFile = join(workflowsPath, "reports", "scan.json");
+		const result = await new ScanCommand({
+			workflowsPath,
+			strictMode: true,
+			outputFormat: "json",
+			outputFile,
+		}).execute();
+		expect(result).toMatchObject({
+			success: false,
+			exitCode: 4,
+			data: { pinCoverage: 50 },
 		});
+		expect(process.exitCode).toBe(4);
+		expect(console.log).not.toHaveBeenCalled();
+		expect(
+			JSON.parse(await fs.readFile(outputFile, "utf8")).report.totalUnpinned,
+		).toBe(1);
+	});
 
-		it("should handle exclude filters", async () => {
-			const options: CLIOptions = {
-				workflowsPath: fixturesPath,
-				outputFormat: "json",
-				verbose: false,
-				excludeActions: ["actions/checkout"],
-			};
-
-			const command = new ScanCommand(options);
-			const result = await command.execute();
-
-			expect(result.success).toBe(true);
-			// Should have fewer actions due to exclusion
-			expect(result.data.totalActions).toBeGreaterThan(0);
+	it("respects inclusion and exclusion and labels ignored action kinds", async () => {
+		const result = await new ScanCommand({
+			workflowsPath,
+			strictMode: true,
+			includeOnlyActions: ["org/*", "other/tool"],
+			excludeActions: ["other/tool"],
+		}).execute();
+		expect(result).toMatchObject({
+			success: true,
+			data: { pinCoverage: 100, totalPinned: 1, totalUnpinned: 0 },
 		});
+		const report = vi.mocked(console.log).mock.calls.flat().join("");
+		expect(report).toContain("100%");
+		expect(report).toContain("2 skipped");
+		expect(report).not.toContain("other/tool");
+	});
 
-		it("should handle include-only filters", async () => {
-			const options: CLIOptions = {
-				workflowsPath: fixturesPath,
-				outputFormat: "json",
-				verbose: false,
-				includeOnlyActions: ["actions/setup-node"],
-			};
+	it("renders a Markdown table with positions, paths, skipped actions and intact names", async () => {
+		const outputFile = join(workflowsPath, "report.md");
+		await scanCommand({ workflowsPath, outputFormat: "markdown", outputFile });
+		const content = await fs.readFile(outputFile, "utf8");
+		expect(content).toContain("Pin coverage");
+		expect(content).toContain("50%");
+		expect(content).toContain(file);
+		expect(content).toContain("| 5 |");
+		expect(content).toContain("other/tool@v2");
+		expect(content).toContain("Skipped");
+		expect(content).not.toMatch(/Security Score|[Vv]ulnerab/);
+	});
 
-			const command = new ScanCommand(options);
-			const result = await command.execute();
-
-			expect(result.success).toBe(true);
-			// Should only have setup-node actions
-			expect(result.data.totalActions).toBeGreaterThan(0);
+	it("counts dynamic references as unpinned and recommends manual review", async () => {
+		await fs.writeFile(
+			file,
+			`jobs:\n  build:\n    steps:\n      - uses: \${{ matrix.action }}\n`,
+		);
+		const result = await new ScanCommand({
+			workflowsPath,
+			strictMode: true,
+		}).execute();
+		expect(result).toMatchObject({
+			exitCode: 4,
+			data: { totalUnpinned: 1, pinCoverage: 0 },
 		});
+		expect(console.log).toHaveBeenCalledWith(
+			expect.stringContaining("dynamic"),
+		);
+		expect(result.warnings.join(" ")).toContain("manually");
+	});
 
-		it("should handle non-existent directory gracefully", async () => {
-			const options: CLIOptions = {
-				workflowsPath: "/non/existent/path",
-				outputFormat: "json",
-				verbose: false,
-			};
+	it.each(["console", "markdown", "json"] as const)(
+		"provides a %s parse error report and fails without strict mode",
+		async (outputFormat) => {
+			await fs.writeFile(file, "jobs: [\n");
+			const result = await new ScanCommand({
+				workflowsPath,
+				outputFormat,
+			}).execute();
+			expect(result).toMatchObject({
+				success: false,
+				exitCode: 1,
+				data: { pinCoverage: null },
+			});
+			expect(result.error).toContain(file);
+			const output = vi.mocked(console.log).mock.calls.flat().join("");
+			if (outputFormat === "json") {
+				expect(
+					JSON.parse(output).report.results[0].parseErrors.length,
+				).toBeGreaterThan(0);
+			} else {
+				expect(output).toContain("Parse error");
+			}
+		},
+	);
 
-			const command = new ScanCommand(options);
-			const result = await command.execute();
+	it.each(["console", "markdown"] as const)(
+		"reports no matching actions in %s without inventing coverage",
+		async (outputFormat) => {
+			await fs.writeFile(file, "jobs: {}\n");
+			const result = await new ScanCommand({
+				workflowsPath,
+				outputFormat,
+			}).execute();
+			expect(result).toMatchObject({
+				success: true,
+				data: { pinCoverage: null, totalActions: 0 },
+			});
+			expect(console.log).toHaveBeenCalledWith(
+				expect.stringContaining("No matching actions"),
+			);
+		},
+	);
 
-			expect(result.success).toBe(false);
-			expect(result.error).toContain("Workflow directory not found");
-		});
+	it("rejects an empty scan in strict mode, and a missing directory in any mode", async () => {
+		await fs.unlink(file);
+		await scanCommand({ workflowsPath });
+		expect(process.exitCode).toBe(0);
+		await scanCommand({ workflowsPath, strictMode: true });
+		expect(process.exitCode).toBe(1);
+		const missing = await new ScanCommand({
+			workflowsPath: join(workflowsPath, "missing"),
+		}).execute();
+		expect(missing).toMatchObject({ success: false, exitCode: 1 });
+		expect(missing.error).toContain("Workflow directory not found");
+	});
 
-		it("should calculate security score correctly", async () => {
-			const options: CLIOptions = {
-				workflowsPath: fixturesPath,
-				outputFormat: "json",
-				verbose: false,
-			};
+	it("quotes workflow-controlled Markdown and keeps terminal output on one line", async () => {
+		await fs.writeFile(
+			file,
+			'jobs:\n  test:\n    steps:\n      - uses: "./local/``|demo\\nnext"\n',
+		);
+		await scanCommand({ workflowsPath, outputFormat: "markdown" });
+		expect(console.log).toHaveBeenCalledWith(
+			expect.stringContaining("``` ./local/``\\|demo\\u000anext ```"),
+		);
+		await scanCommand({ workflowsPath });
+		expect(console.log).toHaveBeenLastCalledWith(
+			expect.stringContaining("./local/``|demo\\u000anext"),
+		);
+	});
 
-			const command = new ScanCommand(options);
-			const result = await command.execute();
+	it.skipIf(process.platform === "win32")(
+		"rejects output symlinks and directory aliases to an input file",
+		async () => {
+			const outputFile = join(workflowsPath, "report.md");
+			await fs.symlink(file, outputFile);
+			await scanCommand({ workflowsPath, outputFile });
+			expect(process.exitCode).toBe(1);
+			const alias = join(workflowsPath, "alias");
+			await fs.symlink(workflowsPath, alias, "dir");
+			await scanCommand({ workflowsPath, outputFile: join(alias, "ci.yml") });
+			expect(process.exitCode).toBe(1);
+			expect(await fs.readFile(file, "utf8")).toBe(workflow);
+		},
+	);
 
-			expect(result.success).toBe(true);
-			expect(result.data.securityScore).toBeGreaterThanOrEqual(0);
-			expect(result.data.securityScore).toBeLessThanOrEqual(100);
-		});
+	it("can replace a separate report with the same basename as an input", async () => {
+		const outputFile = join(workflowsPath, ".reports", "ci.yml");
+		await fs.writeFile(join(workflowsPath, "another.yaml"), "jobs: {}");
+		for (const outputFormat of ["console", "json"] as const) {
+			await scanCommand({ workflowsPath, outputFile, outputFormat });
+			expect(process.exitCode).toBe(0);
+		}
+		expect(
+			JSON.parse(await fs.readFile(outputFile, "utf8")).report.totalFiles,
+		).toBe(2);
+		expect(await fs.readFile(file, "utf8")).toBe(workflow);
+	});
+
+	it("refuses to overwrite the workflow being scanned", async () => {
+		const result = await new ScanCommand({
+			workflowsPath,
+			outputFile: file,
+		}).execute();
+		expect(result.exitCode).toBe(1);
+		expect(await fs.readFile(file, "utf8")).toBe(workflow);
 	});
 });
