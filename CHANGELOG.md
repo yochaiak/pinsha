@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 1.9.0 · 2026-12-21
+
+- Save a versioned JSON review report from the same run that produces a pin patch or dry run.
+
+[Release notes](https://github.com/yochaiak/pinsha/releases/tag/v1.9.0)
+
 ## 1.8.0 · 2026-12-21
 
 - Select specific workflow and action files with repeatable `--file` flags on `scan`, `pin`, `update` and `validate`.

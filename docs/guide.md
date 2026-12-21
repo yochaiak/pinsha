@@ -4,12 +4,12 @@ Use `scan` to find moving references, `pin` to replace them, and `validate` to l
 
 ## Install
 
-Use Node.js 22.12 or newer. From the root of your project, install the verified archive from [GitHub Releases](https://github.com/yochaiak/pinsha/releases/tag/v1.8.0). The executable is called `pinsha`.
+Use Node.js 22.12 or newer. From the root of your project, install the verified archive from [GitHub Releases](https://github.com/yochaiak/pinsha/releases/tag/v1.9.0). The executable is called `pinsha`.
 
 If you installed the original v1.0.0 GitHub archive, run `npm uninstall pinsha` before installing the scoped package. Both provide the same executable.
 
 ```sh
-npm install -D https://github.com/yochaiak/pinsha/releases/download/v1.8.0/yochaiak-pinsha-1.8.0.tgz
+npm install -D https://github.com/yochaiak/pinsha/releases/download/v1.9.0/yochaiak-pinsha-1.9.0.tgz
 npx pinsha --version
 ```
 
@@ -20,7 +20,7 @@ Commit `package.json` and `package-lock.json` so teammates and CI install the sa
 When the matching release appears on npm, this command installs the same package. Use the GitHub archive while registry publication is pending. [Package versions on npm](https://www.npmjs.com/package/@yochaiak/pinsha?activeTab=versions)
 
 ```sh
-npm install -D "@yochaiak/pinsha@1.8.0"
+npm install -D "@yochaiak/pinsha@1.9.0"
 ```
 
 ## First run
@@ -146,6 +146,24 @@ npx pinsha scan --strict-mode
 ```
 
 The patch contains the SHA you reviewed even if the upstream tag has moved. If the workflow context changed and Git rejects the patch, create a new preview and review it again. Unresolved or unsafe edits withhold the whole patch. Review surrounding lines before sharing a patch because they can contain private information.
+
+### Save a JSON review report
+
+Use `--report-json` with `--patch` or `--dry-run` to record the results of that preview. To save a patch and a report together, run one command so both files use the same resolutions.
+
+```sh
+npx pinsha pin --file .github/workflows/ci.yml --patch \
+  --report-json pinsha-review.json > pinsha.patch
+```
+
+The report includes source locations, original references, proposed commits and any references that need further review. Its `schemaVersion` is `1.0.0`. A complete, nonempty patch includes a `report.patchSha256` digest so CI can verify that the patch matches the report. Read the report and review the proposed commits before applying the patch. If Pinsha cannot save the requested report, it withholds the patch.
+
+```sh
+git apply --check pinsha.patch
+git apply pinsha.patch
+```
+
+Keep both files as CI artifacts if you need a record of what was reviewed. Use a separate report path so previewing changes cannot replace a workflow or action manifest.
 
 ### Keep release version comments
 
@@ -472,7 +490,7 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - name: Install Pinsha
-        run: npm --prefix "$RUNNER_TEMP/pinsha-tool" install --ignore-scripts --no-audit https://github.com/yochaiak/pinsha/releases/download/v1.8.0/yochaiak-pinsha-1.8.0.tgz
+        run: npm --prefix "$RUNNER_TEMP/pinsha-tool" install --ignore-scripts --no-audit https://github.com/yochaiak/pinsha/releases/download/v1.9.0/yochaiak-pinsha-1.9.0.tgz
       - name: Read the trusted baseline
         working-directory: base
         run: |

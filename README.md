@@ -17,15 +17,15 @@ A tag like `@v7` can point to different code tomorrow. **Pinsha** finds floating
 
 ## Get started
 
-With **Node.js 22.12+**, install the [verified GitHub release archive](https://github.com/yochaiak/pinsha/releases/tag/v1.8.0) in your project. It provides the `pinsha` command.
+With **Node.js 22.12+**, install the [verified GitHub release archive](https://github.com/yochaiak/pinsha/releases/tag/v1.9.0) in your project. It provides the `pinsha` command.
 
 ```sh
-npm install -D https://github.com/yochaiak/pinsha/releases/download/v1.8.0/yochaiak-pinsha-1.8.0.tgz
+npm install -D https://github.com/yochaiak/pinsha/releases/download/v1.9.0/yochaiak-pinsha-1.9.0.tgz
 npx pinsha scan
 npx pinsha pin --dry-run
 ```
 
-If the same release is available on npm, you can use `npm install -D "@yochaiak/pinsha@1.8.0"`. [Check npm availability](https://www.npmjs.com/package/@yochaiak/pinsha?activeTab=versions)
+If the same release is available on npm, you can use `npm install -D "@yochaiak/pinsha@1.9.0"`. [Check npm availability](https://www.npmjs.com/package/@yochaiak/pinsha?activeTab=versions)
 
 Review the proposed commits. When you're ready to edit the files, run the following commands and check the final diff before committing. A tag can move between runs.
 
@@ -38,7 +38,7 @@ npx pinsha validate --strict-mode
 | Command | What it does | Network |
 | --- | --- | --- |
 | `scan` | Shows the file, line, reference and pin coverage. Supports JSON, Markdown and SARIF. | Offline |
-| `pin --dry-run` | Previews the commits that would replace tags and branches. Add `--patch` to save the reviewed edits for offline application. | Git or GitHub API |
+| `pin --dry-run` | Previews the commits that would replace tags and branches. Use `--patch` to save the edits and `--report-json` to record the same review. | Git or GitHub API |
 | `pin` | Rewrites resolvable refs in place, preserving comments, quotes and line endings. | Git or GitHub API |
 | `update` | Prepares a reviewed patch from an existing SHA to a specified tag or SHA. | Git and GitHub API |
 | `validate` | Verifies pinned commits, optionally checks target paths, and can export the results as JSON. | GitHub API |
