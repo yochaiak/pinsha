@@ -13,16 +13,29 @@ export function scanWorkflows(options: CLIOptions): Promise<ScanResult[]> {
 
 /** Share scope selection between the CLI and both sides of an Action comparison. */
 export async function scanInputs(
-	options: CLIOptions,
-	scope: "selected" | "checkout" = "selected",
+	input: CLIOptions,
+	scope: "selected" | "checkout" | "edit" = "selected",
 ): Promise<ScanResult[]> {
+	// A tracing preference must never turn a local call into an edit target.
+	const editing = scope === "edit";
+	const options = editing ? { ...input, traceLocal: false } : input;
+	if (editing) {
+		if (options.manifests?.length && !options.repository)
+			throw new Error("--manifest requires --repository.");
+		if (
+			options.repository &&
+			options.workflowsPath !== undefined &&
+			options.workflowsPath !== ".github/workflows"
+		)
+			throw new Error("Use either --repository or --workflows-path.");
+	}
 	if (options.traceLocal) {
 		const { traceLocal } = await import("../core/trace.js");
 		return traceLocal(options);
 	}
 	// A single CLI directory can live outside the current working tree.
 	// Paired checkouts always require a tree rooted at their own checkout.
-	if (!options.repository && scope === "selected")
+	if (!options.repository && scope !== "checkout")
 		return scanWorkflows(options);
 	const { RepositoryDiscovery } = await import("../core/discovery.js");
 	const discovery = new RepositoryDiscovery(options.ignoreFiles);
@@ -31,7 +44,19 @@ export async function scanInputs(
 		: await discovery.workflowFiles(
 				options.workflowsPath ?? ".github/workflows",
 			);
-	return new WorkflowScanner(undefined, undefined, options).scanFiles(files);
+	return new WorkflowScanner(undefined, undefined, {
+		...options,
+		requireActionManifests: editing,
+	}).scanFiles(files);
+}
+
+/** Network lookups may have left time for a selected parent directory to change. */
+export async function checkEditPath(file: string): Promise<void> {
+	const { RepositoryDiscovery } = await import("../core/discovery.js");
+	if ((await new RepositoryDiscovery().find(file)) !== file)
+		throw new Error(
+			`Selected file changed during resolution: ${file}. Review the changes and retry.`,
+		);
 }
 
 export async function createPinner(

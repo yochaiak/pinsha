@@ -723,8 +723,24 @@ test("repository discovery rejects missing or unsafe selections and incompatible
 			["scan", "--repository", "--manifest", "../action.yaml"],
 			/repository-relative/,
 		],
-		[["pin", "--repository"], /unknown option/],
-		[["validate", "--manifest", "action.yml"], /unknown option/],
+		[["pin", "--trace-local"], /unknown option/],
+		[
+			[
+				"update",
+				"demo/tools",
+				"--from",
+				sha,
+				"--to",
+				"v1.0.0",
+				"--trace-local",
+			],
+			/unknown option/,
+		],
+		[["pin", "--manifest", "action.yml"], /requires pin --repository/],
+		[
+			["validate", "--manifest", "action.yml"],
+			/requires validate --repository/,
+		],
 	]) {
 		const result = run(args, { status: 1 });
 		assert.equal(result.stdout, "");
@@ -862,6 +878,146 @@ test("a saved patch pins the reviewed SHA offline with byte-exact context", (t) 
 	);
 	run(["scan", "--strict-mode"]);
 	assert.equal(run(["pin", "--patch"]).stdout, "");
+});
+
+test("pin and update patches cover only the reviewed workflow and manifest selection", (t) => {
+	const { cwd, run, read, write } = project(t);
+	const custom = "packages/extra action/action.yaml";
+	const release = "b".repeat(40);
+	const unrelated = "c".repeat(40);
+	const tree = "d".repeat(40);
+	const manifest = `runs:
+  using: composite
+  steps:
+    - uses: "demo/tools@v1"
+    - uses: demo/tools@${unrelated}
+    - uses: other/action@${sha}
+    - uses: ./unselected
+    - run: echo demo/tools@v1`;
+	const inputs = new Map([
+		[workflow, source.replace("/setup@", "@")],
+		[".github/workflows/action.yml", source.replace("/setup@", "@")],
+		[".github/actions/standard/action.yml", manifest],
+		["action.yml", manifest],
+		[custom, `\uFEFF${manifest.replaceAll("\n", "\r\n")}`],
+	]);
+	const untouched = new Map([
+		["unselected/action.yml", manifest],
+		["unrelated.yml", "broken: ["],
+		["packages/extra action/test.yml", source],
+		[".github/actions/ignored/action.yml", "runs: ["],
+	]);
+	for (const [path, content] of [...inputs, ...untouched]) write(path, content);
+	write(
+		"edits.yml",
+		'traceLocal: true\nignoreFiles: [".github/actions/ignored/**"]\n',
+	);
+	write(
+		"github.mjs",
+		`${read("github.mjs")}
+		const previous = globalThis.fetch;
+		globalThis.fetch = async (url) => {
+			const path = decodeURIComponent(String(url));
+			const base = "https://api.github.com/repos/demo/tools/git/";
+			if(path === base + "commits/${release}") return Response.json({sha:"${release}", tree:{sha:"${tree}"}});
+			if(path === base + "trees/${tree}") return Response.json({sha:"${tree}", truncated:false, tree:[
+				{path:"action.yml", type:"blob", mode:"100644", sha:"${sha}"}
+			]});
+			return previous(url);
+		};`,
+	);
+	const offline = { offlineAPI: true };
+	const scope = [
+		"--repository",
+		"--manifest",
+		custom,
+		"--manifest",
+		"./action.yml",
+		"--no-git-resolver",
+		"-c",
+		"edits.yml",
+	];
+	const pin = ["pin", ...scope];
+	const preview = run([...pin, "--dry-run"], offline);
+	assert.match(preview.stdout, /Would pin 5/);
+	const patch = run([...pin, "--patch"], offline).stdout;
+	assert.equal(patch.match(/^diff --git /gm).length, inputs.size);
+	for (const [path, content] of inputs) assert.equal(read(path), content);
+	applyPatch(cwd, patch, true);
+	applyPatch(cwd, patch);
+	function verify(commit) {
+		for (const [path, content] of inputs)
+			assert.equal(
+				read(path),
+				content.replace("demo/tools@v1", `demo/tools@${commit}`),
+			);
+		for (const [path, content] of untouched) assert.equal(read(path), content);
+	}
+	verify(sha);
+	const update = [
+		"update",
+		"demo/tools",
+		"--from",
+		sha,
+		"--to",
+		release,
+		...scope,
+	];
+	const { stdout: change, stderr } = run(update, offline);
+	assert.match(stderr, /Would update 5 references in 5 files/);
+	verify(sha);
+	applyPatch(cwd, change, true);
+	applyPatch(cwd, change);
+	verify(release);
+
+	// The direct writer uses exactly the same selection as the preview.
+	for (const [path, content] of inputs) write(path, content);
+	run(pin, offline);
+	verify(sha);
+});
+
+test("pin and update fail before lookup on an unsafe repository input", (t) => {
+	const { cwd, write, read, run } = project(t);
+	const before = `${source}      - uses: demo/tools@${sha}\n`;
+	write(workflow, before);
+	write(
+		"github.mjs",
+		`
+		import { writeFileSync } from "node:fs";
+		globalThis.fetch = () => {
+			writeFileSync("lookup", "unexpected");
+			return Response.json({}, {status:404});
+		};
+	`,
+	);
+	write("bad/action.yml", "runs: { using: composite }");
+	const checks = [
+		[["--manifest", "bad/action.yml"], /Expected a composite/],
+		[["--manifest", "../outside/action.yml"], /repository-relative/],
+		[["-w", ".github/workflows"], /--workflows-path/],
+	];
+	const linked = join(cwd, "linked");
+	symlinkSync(
+		join(cwd, "bad"),
+		linked,
+		process.platform === "win32" ? "junction" : "dir",
+	);
+	checks.push([["--manifest", "linked/action.yml"], /symbolic link/]);
+	for (const command of [
+		["pin"],
+		["update", "demo/tools", "--from", sha, "--to", "v2.0.0"],
+	]) {
+		for (const [args, reason] of checks) {
+			const result = run(
+				[...command, "--repository", "--no-git-resolver", ...args],
+				{ status: 1, offlineAPI: true },
+			);
+			assert.equal(result.stdout, "");
+			assert.match(result.stderr, reason);
+			assert.equal(read(workflow), before);
+			assert.throws(() => read("lookup"), { code: "ENOENT" });
+		}
+	}
 });
 
 test("patch mode withholds every file on unresolved or unsafe edits", (t) => {
