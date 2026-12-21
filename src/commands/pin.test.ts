@@ -88,6 +88,113 @@ describe("pin", () => {
 		expect(await fs.readFile(file, "utf8")).toBe(workflow);
 	});
 
+	it("batches different refs across files while preserving source order, exclusions and exact previews", async () => {
+		const next = join(workflowsPath, "next.yml");
+		const other = "a".repeat(40);
+		const content = `jobs:
+  test:
+    steps:
+      - uses: Org/Tool/other@v1
+      - uses: org/tool@V1
+  release:
+    uses: org/tool/.github/workflows/check.yml@refs/heads/v1
+`;
+		await fs.writeFile(next, content);
+		vi.mocked(Resolver.prototype.resolveBatch).mockResolvedValue(
+			new Map([
+				["v1", { sha: SHA }],
+				["V1", { sha: other }],
+				["refs/heads/v1", { sha: SHA }],
+			]),
+		);
+		const result = await new PinCommand({
+			workflowsPath,
+			dryRun: true,
+			excludeActions: ["other/*"],
+		}).execute();
+		expect(result).toMatchObject({
+			exitCode: 0,
+			data: { pinned: 4, failed: 0 },
+		});
+		expect(Resolver.prototype.resolveBatch).toHaveBeenCalledExactlyOnceWith(
+			"org",
+			"tool",
+			["v1", "V1", "refs/heads/v1"],
+		);
+		expect(vi.mocked(console.log).mock.calls.slice(0, 4).flat()).toEqual([
+			`${file}:4  org/tool/subpath@v1 → org/tool/subpath@${SHA}`,
+			`${next}:4  Org/Tool/other@v1 → Org/Tool/other@${SHA}`,
+			`${next}:5  org/tool@V1 → org/tool@${other}`,
+			`${next}:7  org/tool/.github/workflows/check.yml@refs/heads/v1 → org/tool/.github/workflows/check.yml@${SHA}`,
+		]);
+		expect(await fs.readFile(next, "utf8")).toBe(content);
+	});
+
+	it("limits repository lookups across files and keeps failures local to each use", async () => {
+		const next = join(workflowsPath, "next.yml");
+		const content = workflow.replace("org/tool/subpath", "third/tool");
+		await fs.writeFile(next, content);
+		let active = 0;
+		let peak = 0;
+		vi.mocked(Resolver.prototype.resolveBatch).mockImplementation(
+			async (owner) => {
+				peak = Math.max(peak, ++active);
+				await Promise.resolve();
+				active--;
+				if (owner === "other")
+					throw { status: 429, response: { headers: { "retry-after": "12" } } };
+				return new Map([["v1", { sha: SHA }]]);
+			},
+		);
+		const result = await new PinCommand({
+			workflowsPath,
+			maxConcurrency: 2,
+		}).execute();
+		expect(peak).toBe(2);
+		expect(Resolver.prototype.resolveBatch).toHaveBeenCalledTimes(3);
+		expect(result).toMatchObject({
+			exitCode: 3,
+			data: { pinned: 2, failed: 2 },
+		});
+		const failure = {
+			action: "other/tool@main",
+			code: "rate_limited",
+			retryAfterSeconds: 12,
+		};
+		expect(
+			result.data.details.filter((d) => d.status === "failed"),
+		).toMatchObject([
+			{ file, ...failure },
+			{ file: next, ...failure },
+		]);
+		expect(await fs.readFile(file, "utf8")).toBe(
+			workflow.replace("@v1", `@${SHA}`),
+		);
+		expect(await fs.readFile(next, "utf8")).toBe(
+			content.replace("@v1", `@${SHA}`),
+		);
+	});
+
+	it("does not look up aliases outside a uses field, shared scalar anchors or short SHAs", async () => {
+		const content = `name: &label org/tool@v1
+jobs:
+  build:
+    steps:
+      - uses: *label
+      - uses: &shared other/tool@main
+      - run: *shared
+      - uses: org/task@abcdef1
+`;
+		await fs.writeFile(file, content);
+		const result = await new PinCommand({ workflowsPath }).execute();
+		expect(result).toMatchObject({
+			exitCode: 2,
+			data: { pinned: 0, failed: 3 },
+		});
+		expect(Resolver.prototype.resolveBatch).not.toHaveBeenCalled();
+		expect(await fs.readFile(file, "utf8")).toBe(content);
+	});
+
 	it("does not touch a file twice", async () => {
 		await pinCommand({ workflowsPath });
 		const pinned = await fs.readFile(file, "utf8");
@@ -319,6 +426,30 @@ describe("pin", () => {
 			expect(result.warnings[0]).toContain("changed during pinning");
 			expect(process.stdout.write).not.toHaveBeenCalled();
 			expect(await fs.readFile(file, "utf8")).toBe(content);
+		});
+
+		it("withholds the entire patch if a later file changes during the shared lookup", async () => {
+			const later = join(workflowsPath, "later.yml");
+			await fs.writeFile(later, workflow);
+			const changed = `${workflow}# added while resolving\n`;
+			vi.mocked(Resolver.prototype.resolveBatch).mockImplementationOnce(
+				async () => {
+					await fs.writeFile(later, changed);
+					return resolved;
+				},
+			);
+			const result = await new PinCommand({
+				workflowsPath,
+				patch: true,
+			}).execute();
+			expect(result).toMatchObject({
+				exitCode: 2,
+				data: { pinned: 2, failed: 2 },
+			});
+			expect(result.warnings[0]).toContain("changed during pinning");
+			expect(process.stdout.write).not.toHaveBeenCalled();
+			expect(await fs.readFile(file, "utf8")).toBe(workflow);
+			expect(await fs.readFile(later, "utf8")).toBe(changed);
 		});
 	});
 });

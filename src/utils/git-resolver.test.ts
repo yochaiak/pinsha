@@ -94,6 +94,76 @@ describe("Git ref resolution", () => {
 		expect(refCandidates("pull/1/merge", true)).toEqual(["refs/pull/1/merge"]);
 	});
 
+	it("splits by byte length and keeps bare refs, explicit namespaces and peeled tags consistent", async () => {
+		const refs = Array.from(
+			{ length: 80 },
+			(_, i) => `version-${i}-${"é".repeat(90)}`,
+		);
+		let active = 0;
+		let peak = 0;
+		git.mockImplementation(async (_cmd, args) => {
+			peak = Math.max(peak, ++active);
+			await Promise.resolve();
+			active--;
+			return {
+				stdout: args
+					.slice(5)
+					.map((name) => {
+						const sha = name.endsWith("^{}")
+							? commit
+							: name.startsWith("refs/tags/")
+								? tag
+								: branch;
+						return `${sha}\t${name}`;
+					})
+					.join("\n"),
+			};
+		});
+		const results = await new GitLsRemoteResolver().resolveBatch(
+			"org",
+			"repo",
+			[...refs, `refs/heads/${refs[0]}`, `refs/tags/${refs[0]}`],
+		);
+		expect(peak).toBe(1);
+		expect(git.mock.calls.length).toBeGreaterThan(1);
+		const seen = new Set<string>();
+		for (const [, args] of git.mock.calls) {
+			expect(Buffer.byteLength(args.join(" "))).toBeLessThan(24 * 1024);
+			const patterns = args.slice(5);
+			expect(patterns.length).toBeGreaterThan(0);
+			for (const name of patterns) {
+				expect(seen.has(name)).toBe(false);
+				seen.add(name);
+				if (!name.startsWith("refs/heads/")) continue;
+				const ref = name.slice("refs/heads/".length);
+				expect(patterns).toContain(`refs/tags/${ref}`);
+				expect(patterns).toContain(`refs/tags/${ref}^{}`);
+				expect(results.get(ref)).toEqual({ sha: commit, kind: "tag" });
+			}
+		}
+		expect(results.size).toBe(refs.length + 2);
+		expect(results.get(`refs/heads/${refs[0]}`)?.sha).toBe(branch);
+		expect(results.get(`refs/tags/${refs[0]}`)?.sha).toBe(commit);
+	});
+
+	it("retains successful chunks and leaves oversized or failed requests for the API", async () => {
+		const first = `first-${"x".repeat(5000)}`;
+		const second = `next-${"x".repeat(5000)}`;
+		const oversized = `huge-${"x".repeat(9000)}`;
+		git
+			.mockResolvedValueOnce({ stdout: `${commit}\trefs/tags/${first}^{}` })
+			.mockRejectedValueOnce(new Error("Git unavailable"));
+		const results = await new GitLsRemoteResolver().resolveBatch(
+			"org",
+			"repo",
+			[oversized, first, second],
+		);
+		expect(git).toHaveBeenCalledTimes(2);
+		expect(results).toEqual(new Map([[first, { sha: commit, kind: "tag" }]]));
+		expect(git.mock.calls[0]?.[1]).toContain(`refs/tags/${first}`);
+		expect(git.mock.calls[1]?.[1]).toContain(`refs/tags/${second}`);
+	});
+
 	it("scopes HTTPS auth to GitHub without tokens in argv, raw env variables or logs", async () => {
 		const token = "sample-credential";
 		const logger = new ConsoleLogger(true);
