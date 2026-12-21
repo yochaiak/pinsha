@@ -5,6 +5,7 @@
 ## 1.9.0 · 2026-12-21
 
 - Save a versioned JSON review report from the same run that produces a pin patch or dry run.
+- Protect workflows from report destinations that reach them through a directory alias.
 
 [Release notes](https://github.com/yochaiak/pinsha/releases/tag/v1.9.0)
 

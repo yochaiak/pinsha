@@ -156,7 +156,9 @@ npx pinsha pin --file .github/workflows/ci.yml --patch \
   --report-json pinsha-review.json > pinsha.patch
 ```
 
-The report includes source locations, original references, proposed commits and any references that need further review. Its `schemaVersion` is `1.0.0`. A complete, nonempty patch includes a `report.patchSha256` digest so CI can verify that the patch matches the report. Read the report and review the proposed commits before applying the patch. If Pinsha cannot save the requested report, it withholds the patch.
+The report includes source locations, original references, proposed commits and any references that need further review. Its `schemaVersion` is `1.0.0`. A complete, nonempty patch includes a `report.patchSha256` digest so CI can verify that the patch matches the report. The JSON counts each selected reference, including a skipped row for each YAML alias that gets its value from a pinned anchor. Check `report.complete` for unresolved or manual references, including in advisory dry runs.
+
+If Pinsha cannot save the requested report, it withholds the patch. Review the report and proposed commits, then check and apply a nonempty patch.
 
 ```sh
 git apply --check pinsha.patch
