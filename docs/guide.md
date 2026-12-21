@@ -79,7 +79,7 @@ npx pinsha scan --trace-local --strict-mode
 npx pinsha scan --repository --trace-local -o json
 ```
 
-A missing target, cycle, unsupported local path or traversal limit leaves the scan incomplete and returns exit code 1. Ordinary strict findings return 4. This offline check reads only local workflow and action manifests. The runtime checkout path and remote workflow internals are outside this scan.
+A missing target, cycle, unsupported local path or traversal limit leaves the scan incomplete and returns exit code 1. Ordinary strict findings return 4. Recognized JavaScript and Docker manifests are endpoints because they declare no composite steps. The JSON report can include `trace.callers` for direct callers, `trace.path` for one complete caller chain and `trace.errors` when the trace is incomplete. This offline check reads manifests. It leaves runner behavior and remote workflow contents to GitHub.
 
 ## Pin
 
