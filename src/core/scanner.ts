@@ -6,6 +6,7 @@ import { IRBuilder } from "../ast/ir-builder.js";
 import type { ActionRef } from "../ast/types.js";
 import { ScannerVisitor } from "../ast/visitor.js";
 import {
+	documentKind,
 	type GitHubAction,
 	parseErrorPositions,
 	type ScanResult,
@@ -16,6 +17,7 @@ import { readWorkflow } from "../utils/file-utils.js";
 import { getRepoKey } from "../utils/repo-utils.js";
 
 export interface ScannerOptions {
+	traceLocal?: boolean;
 	maxConcurrency?: number;
 	excludeActions?: string[];
 	includeOnlyActions?: string[];
@@ -75,12 +77,18 @@ export class WorkflowScanner {
 	}
 
 	async scanWorkflows(): Promise<ScanResult[]> {
-		const files = await this.findWorkflowFiles();
+		return this.scanFiles(await this.findWorkflowFiles());
+	}
+
+	async scanFiles(files: string[]): Promise<ScanResult[]> {
 		// Bound in-flight reads and release each AST before loading more files.
 		return mapLimit(files, this.options.maxConcurrency ?? 8, async (file) => {
 			const content = await readWorkflow(file);
 			const cached = parseWorkflow(content);
-			const { actions, errors, positions } = this.irBuilder.build(cached);
+			const { actions, errors, positions, kind } = this.irBuilder.build(
+				cached,
+				this.options.traceLocal,
+			);
 			const selected = filterActions(actions, this.options);
 			const stats = new ScannerVisitor({
 				filePath: file,
@@ -91,6 +99,7 @@ export class WorkflowScanner {
 			return {
 				file,
 				actions: selected.map(toGitHubAction),
+				...(this.options.traceLocal && kind && { [documentKind]: kind }),
 				unpinnedCount: stats.unpinned,
 				pinnedCount: stats.pinned,
 				...(errors.length > 0 && {

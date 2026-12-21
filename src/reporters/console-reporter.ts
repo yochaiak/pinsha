@@ -2,6 +2,7 @@ import chalk from "chalk";
 import type { ScanReport } from "../types/index.js";
 import {
 	formatBaseline,
+	formatCallers,
 	formatCoverage,
 	formatStatus,
 	inlineText,
@@ -21,6 +22,13 @@ export class ConsoleReporter implements Reporter {
 		if (report.baseline) lines.push(formatBaseline(report.baseline));
 		for (const file of report.results) {
 			lines.push("", chalk.bold(inlineText(file.file)));
+			for (const caller of formatCallers(file.trace)) lines.push(`  ${caller}`);
+			for (const { line, message } of file.trace?.errors ?? [])
+				lines.push(
+					chalk.red(
+						`  Local trace incomplete at line ${line}. ${inlineText(message)}`,
+					),
+				);
 			for (const error of file.parseErrors ?? [])
 				lines.push(chalk.red(`  Parse error: ${inlineText(error)}`));
 			if (!file.actions.length && !file.parseErrors?.length)

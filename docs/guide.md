@@ -9,7 +9,7 @@ Use Node.js 22.12 or newer. From the root of your project, install [`@yochaiak/p
 If you installed the original v1.0.0 GitHub archive, run `npm uninstall pinsha` before installing the scoped package. Both provide the same executable.
 
 ```sh
-npm install -D "@yochaiak/pinsha@1.2.0"
+npm install -D "@yochaiak/pinsha@1.3.0"
 npx pinsha --version
 ```
 
@@ -17,10 +17,10 @@ Commit `package.json` and `package-lock.json` so teammates and CI install the sa
 
 ### Install from GitHub
 
-[GitHub Releases](https://github.com/yochaiak/pinsha/releases/tag/v1.2.0) provides the same package and a SHA-256 checksum. If you prefer to install directly from GitHub, use the following command.
+[GitHub Releases](https://github.com/yochaiak/pinsha/releases/tag/v1.3.0) provides the same package and a SHA-256 checksum. If you prefer to install directly from GitHub, use the following command.
 
 ```sh
-npm install -D https://github.com/yochaiak/pinsha/releases/download/v1.2.0/yochaiak-pinsha-1.2.0.tgz
+npm install -D https://github.com/yochaiak/pinsha/releases/download/v1.3.0/yochaiak-pinsha-1.3.0.tgz
 ```
 
 ## First run
@@ -58,6 +58,28 @@ npx pinsha scan -o markdown -f reports/actions.md
 Use `--github-annotations` on a GitHub-hosted check to show findings and YAML errors at their source locations. Pinsha limits annotation volume and keeps the complete findings in the report. JSON and Markdown output stay available.
 
 JSON schema `2.0.0` includes file paths, action references, one-based line and column numbers, per-file parse errors, and totals under `report`. `report.summary.pinCoverage` is the percentage of in-scope references pinned to a full SHA. Skipped references count toward `totalActions` only. Coverage is `null` when there are no eligible references or parsing failed. It measures pinning only.
+
+### Discover repository manifests
+
+`--repository` starts from the project root. It includes workflows under `.github/workflows`, root-level action manifests, and `action.yml` or `action.yaml` files under `.github/actions`. Add `--manifest` for an action manifest elsewhere. Repeat the flag for additional files.
+
+```sh
+npx pinsha scan --repository --strict-mode
+npx pinsha scan --repository --manifest tools/setup/action.yml -o markdown
+```
+
+Repository discovery reports each matching file once, excludes unrelated YAML and applies the configured ignore patterns. Use `-w` by itself for an explicit scan directory.
+
+### Trace local action calls
+
+Add `--trace-local` to show callers of checked-in composite actions and reusable workflows. It follows local paths from the checkout root, reports a shared dependency once and shows where it was called. Select `--repository` as well to scan manifests that have no caller in the workflow directory.
+
+```sh
+npx pinsha scan --trace-local --strict-mode
+npx pinsha scan --repository --trace-local -o json
+```
+
+A missing target, cycle, unsupported local path or traversal limit leaves the scan incomplete and returns exit code 1. Ordinary strict findings return 4. Recognized JavaScript and Docker manifests are endpoints because they declare no composite steps. The JSON report can include `trace.callers` for direct callers, `trace.path` for one complete caller chain and `trace.errors` when the trace is incomplete. This offline check reads manifests. It leaves runner behavior and remote workflow contents to GitHub.
 
 ## Pin
 
@@ -123,6 +145,14 @@ Pin and validate can show these lookup codes in their diagnostics. They keep the
 | `network_error` | Check network access and retry. Keep TLS and SSH verification enabled. |
 | `api_error` | Check GitHub's status and retry if the API error is transient. |
 
+### Check pinned target paths
+
+```sh
+npx pinsha validate --strict-mode --check-targets
+```
+
+After checking the full commit SHA, this option reads GitHub tree metadata for the referenced path. A step action needs an `action.yml` or `action.yaml` file at its root or subdirectory. A reusable workflow needs the exact file under `.github/workflows`. Paths are case-sensitive. The option checks that the referenced file exists and uses the same lookup diagnostics and strict exit code as commit validation. Review the source and action behavior separately.
+
 ## Reference rules
 
 | Reference | What Pinsha does |
@@ -137,7 +167,7 @@ Pin and validate can show these lookup codes in their diagnostics. They keep the
 | Dynamic expression | Fails strict checks. Pinning warns and skips it, including when filters are set. |
 | Ambiguous YAML edit | Leaves the value for manual review. This includes escaped refs and anchors shared with other data. |
 
-Pinsha examines the selected files directly. It does not follow local action dependencies or download the contents of third-party workflows. It does not scan for CVEs or validate the entire GitHub Actions schema.
+Pinsha examines selected files directly by default. Use `--trace-local` to follow local references, and `--check-targets` with validation to check file existence in a remote repository. Pinsha does not download third-party workflow contents, scan for CVEs, or validate the entire GitHub Actions schema.
 
 ## Configuration
 
@@ -162,6 +192,23 @@ excludeActions: []
 ```
 
 Command-line flags take precedence over environment variables, then file settings, then defaults. Arrays replace earlier values. `--include-only-actions` and `--exclude-actions` match case-insensitive `owner/repo` names, including subpath actions. Quote `*` wildcards in the shell. Exclusions take precedence. `ignoreFiles` uses globs relative to the selected workflow directory.
+
+### Scan workflows and action manifests together
+
+Run from the repository root. The first command checks workflow YAML in `.github/workflows` and files named `action.yml` or `action.yaml` at the root and under `.github/actions`. The second adds two manifests stored elsewhere.
+
+```sh
+npx pinsha scan --repository --strict-mode
+npx pinsha scan --repository --manifest tools/setup/action.yml --manifest tools/test/action.yaml
+```
+
+Each selected path appears once in the report. A floating reference inside a composite action fails strict mode just like a floating workflow step. The standard directories are optional. Explicit manifest paths must exist inside the checkout. Use repository-relative paths with the exact spelling and case, without symlinks or `..`. Discovery skips `.git` and `node_modules` directories.
+
+With `--repository`, `ignoreFiles` also matches repository-relative paths such as `.github/actions/fixtures/**` and `tools/test/action.yaml`. Workflow-relative patterns still work. Use the same scope, manifests and filters for both scans when comparing with `--baseline`.
+
+Both discovery flags are exclusive to `scan`. Use `--manifest` with `--repository`. For a single directory, use `-w` on its own. Remove custom `workflowsPath` settings and `PINSHA_WORKFLOWS_PATH` overrides before using `--repository`.
+
+### Environment variables
 
 | Setting | Environment variable |
 | --- | --- |
@@ -221,7 +268,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: yochaiak/pinsha@e6df374788153fe7150593ede54f41b09d6e3346 # action/v1.2.0
+      - uses: yochaiak/pinsha@e5bd2b019d7742e3967fb0ff340f205bf5370648 # action/v1.3.0
 ```
 
 The default `workflows-path` is `.github/workflows`. Set it to another directory relative to the checkout to scan that directory. The `strict-mode` and `github-annotations` inputs default to `true`. Set `strict-mode: "false"` to report findings without failing the check. GitHub-hosted Linux, macOS and Windows runners are covered by the action's smoke tests.
@@ -282,7 +329,7 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - name: Install Pinsha
-        run: npm --prefix "$RUNNER_TEMP/pinsha-tool" install --ignore-scripts --no-audit "@yochaiak/pinsha@1.2.0"
+        run: npm --prefix "$RUNNER_TEMP/pinsha-tool" install --ignore-scripts --no-audit "@yochaiak/pinsha@1.3.0"
       - name: Read the trusted baseline
         working-directory: base
         run: |

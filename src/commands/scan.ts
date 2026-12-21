@@ -12,7 +12,11 @@ import { ConsoleLogger, type Logger } from "../utils/logger.js";
 import { getMetrics } from "../utils/report-metrics.js";
 import { sanitizeError } from "../utils/sanitize.js";
 import { getPackageVersion } from "../utils/version.js";
-import { checkParseErrors, scanWorkflows } from "./workflows.js";
+import {
+	checkParseErrors,
+	scanRepository,
+	scanWorkflows,
+} from "./workflows.js";
 
 export class ScanCommand {
 	constructor(
@@ -31,6 +35,16 @@ export class ScanCommand {
 		}
 	}
 
+	private async scanInputs() {
+		if (this.options.traceLocal) {
+			const { traceLocal } = await import("../core/trace.js");
+			return traceLocal(this.options);
+		}
+		return this.options.repository
+			? scanRepository(this.options)
+			: scanWorkflows(this.options);
+	}
+
 	async execute(): Promise<ScanCommandResult> {
 		const result: ScanCommandResult = {
 			success: false,
@@ -46,7 +60,7 @@ export class ScanCommand {
 
 		try {
 			this.logger.debugOptions("Scanning workflows", this.options);
-			const results = await scanWorkflows(this.options);
+			const results = await this.scanInputs();
 			const totals = {
 				totalFiles: results.length,
 				totalActions: 0,
@@ -62,7 +76,10 @@ export class ScanCommand {
 				timestamp: new Date().toISOString(),
 				...totals,
 				results,
-				summary: getMetrics({ ...totals, results }),
+				summary: getMetrics(
+					{ ...totals, results },
+					this.options.repository || this.options.traceLocal,
+				),
 			};
 			result.data = { ...totals, pinCoverage: report.summary.pinCoverage };
 			result.warnings = report.summary.recommendations;
@@ -96,6 +113,13 @@ export class ScanCommand {
 				}
 			}
 			checkParseErrors(results);
+			for (const { file, trace } of results) {
+				const first = trace?.errors[0];
+				if (first)
+					throw new Error(
+						`Local trace incomplete at ${file}:${first.line}. ${first.message}`,
+					);
+			}
 			if (
 				!results.length &&
 				(this.options.strictMode || this.options.baseline !== undefined)

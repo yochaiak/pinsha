@@ -18,9 +18,18 @@ export function actionStatus(action: GitHubAction) {
 
 export function getMetrics(
 	report: Pick<ScanReport, "results" | "totalPinned" | "totalUnpinned">,
+	multipleDirectories = false,
 ): ScanReport["summary"] {
 	const { results, totalUnpinned, totalPinned } = report;
 	const total = totalPinned + totalUnpinned;
+	if (results.some((result) => result.trace?.errors.length)) {
+		return {
+			pinCoverage: null,
+			recommendations: [
+				"Local trace incomplete. Resolve the reported local references and scan again.",
+			],
+		};
+	}
 	if (results.some((result) => result.parseErrors?.length)) {
 		return {
 			pinCoverage: null,
@@ -47,7 +56,9 @@ export function getMetrics(
 		);
 		if (totalUnpinned > dynamic) {
 			recommendations.push(
-				"Preview changes with 'pinsha pin --dry-run' and review the resolved commits.",
+				multipleDirectories
+					? "Preview each affected directory with 'pinsha pin --dry-run -w DIRECTORY' and review the resolved commits."
+					: "Preview changes with 'pinsha pin --dry-run' and review the resolved commits.",
 			);
 		}
 		if (dynamic)
@@ -56,7 +67,9 @@ export function getMetrics(
 			);
 	} else {
 		recommendations.push(
-			"Run 'pinsha validate' to check that GitHub can resolve the pinned commits.",
+			multipleDirectories
+				? "Run 'pinsha validate -w DIRECTORY' for each directory containing pinned references."
+				: "Run 'pinsha validate' to check that GitHub can resolve the pinned commits.",
 		);
 	}
 	// Reserve 100% for complete coverage, even in very large repositories.

@@ -20,7 +20,7 @@ A tag like `@v7` can point to different code tomorrow. **Pinsha** finds floating
 With **Node.js 22.12+**, install [`@yochaiak/pinsha`](https://www.npmjs.com/package/@yochaiak/pinsha) in your project. It provides the `pinsha` command.
 
 ```sh
-npm install -D "@yochaiak/pinsha@1.2.0"
+npm install -D "@yochaiak/pinsha@1.3.0"
 npx pinsha scan
 npx pinsha pin --dry-run
 ```
@@ -55,7 +55,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: yochaiak/pinsha@e6df374788153fe7150593ede54f41b09d6e3346 # action/v1.2.0
+      - uses: yochaiak/pinsha@e5bd2b019d7742e3967fb0ff340f205bf5370648 # action/v1.3.0
 ```
 
 The action uses strict mode and adds annotations by default. For gradual adoption, the CLI can compare a scan with a trusted baseline and report the new findings. [CI setup and baseline examples](https://yochaiak.github.io/pinsha/docs.html#continuous-integration)
@@ -66,6 +66,7 @@ The action uses strict mode and adds annotations by default. For gradual adoptio
 npx pinsha scan -o json > actions.json
 npx pinsha scan -o markdown -f reports/actions.md
 npx pinsha scan -w .github/actions
+npx pinsha scan --repository --trace-local --strict-mode
 npx pinsha pin --dry-run --include-only-actions 'actions/*'
 npx pinsha init
 npx pinsha scan --config .pinsha.yml
@@ -73,7 +74,7 @@ npx pinsha scan --config .pinsha.yml
 
 The default directory is `.github/workflows`. Use `--config` to load YAML or JSON explicitly. Flags override environment variables, which override config values. Set `GITHUB_TOKEN` in the environment for private repositories or higher API limits.
 
-Pinsha checks remote steps, subpath actions, reusable workflows and composite manifests in the selected directory. Local actions and Docker images are skipped. Short SHAs need a full SHA supplied by the maintainer. Dynamic references require manual review and fail strict checks.
+Pinsha checks remote steps, subpath actions, reusable workflows and composite manifests in the selected directory. Use `scan --trace-local` to trace local composite actions and reusable workflow calls, and `validate --check-targets` to verify that the requested remote files exist at the pinned SHAs. Docker images are outside the pin check. Short SHAs need a full SHA supplied by the maintainer. Dynamic references require manual review and fail strict checks.
 
 **Scope.** Pinsha targets GitHub.com. Pinning fixes a reference to a particular commit. It cannot tell you whether that code is trustworthy or free of vulnerabilities. [Read the reference rules](https://yochaiak.github.io/pinsha/docs.html#reference-rules) and [GitHub’s action security guidance](https://docs.github.com/en/actions/reference/security/secure-use#using-third-party-actions).
 

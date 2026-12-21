@@ -1,6 +1,7 @@
 import type { ScanReport } from "../types/index.js";
 import {
 	formatBaseline,
+	formatCallers,
 	formatCoverage,
 	formatStatus,
 	markdownCode,
@@ -27,6 +28,13 @@ export class MarkdownReporter implements Reporter {
 		];
 		for (const file of report.results) {
 			lines.push("", `## ${markdownCode(file.file)}`, "");
+			for (const caller of formatCallers(file.trace, markdownCode))
+				lines.push(caller, "");
+			for (const { line, message } of file.trace?.errors ?? [])
+				lines.push(
+					`**Local trace incomplete at line ${line}.** ${markdownCode(message)}`,
+					"",
+				);
 			for (const error of file.parseErrors ?? [])
 				lines.push(`**Parse error** ${markdownCode(error)}`, "");
 			if (!file.actions.length) {

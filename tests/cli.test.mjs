@@ -148,6 +148,51 @@ test("annotations are opt-in and remain separate from reports and exit codes", (
 	assert.ok(JSON.parse(broken.stdout).report.results[0].parseErrors.length);
 });
 
+test("strict tracing finds floating refs outside discovery roots, then reports an incomplete trace", (t) => {
+	const { run, write, read } = project(t);
+	const called = ".github/workflows/shared.yml";
+	const manifest = "local/setup/action.yaml";
+	const root = `jobs:\n  build:\n    uses: $/${called}\n`;
+	write(workflow, root);
+	write(
+		called,
+		"on: workflow_call\njobs:\n  test:\n    steps:\n      - uses: ./local/setup\n",
+	);
+	write(
+		manifest,
+		"runs:\n  using: composite\n  steps:\n    - uses: demo/tools@v1\n",
+	);
+	const direct = ["scan", "--strict-mode", "-o", "json"];
+	assert.equal(JSON.parse(run(direct).stdout).report.totalUnpinned, 0);
+	const args = [...direct, "--trace-local"];
+	const traced = run(args, { status: 4 });
+	const report = JSON.parse(traced.stdout).report;
+	assert.equal(report.totalUnpinned, 1);
+	const nested = report.results.find((row) => row.file === manifest);
+	assert.equal(nested.actions[0].line, 4);
+	assert.deepEqual(
+		nested.trace.path.map(({ file, line }) => [file, line]),
+		[
+			[workflow, 3],
+			[called, 5],
+		],
+	);
+	const scoped = run([...args, "--repository", "--manifest", manifest], {
+		status: 4,
+	});
+	assert.equal(JSON.parse(scoped.stdout).report.totalUnpinned, 1);
+	write(manifest, read(manifest).replace("v1", sha));
+	assert.equal(JSON.parse(run(args).stdout).report.totalPinned, 1);
+	write(manifest, read(manifest).replace(`demo/tools@${sha}`, "$/missing"));
+	const incomplete = run([...args, "--github-annotations"], { status: 1 });
+	assert.match(
+		incomplete.stderr,
+		/::error file=local\/setup\/action.yaml,line=4.*incomplete/,
+	);
+	assert.equal(JSON.parse(incomplete.stdout).report.summary.pinCoverage, null);
+	assert.equal(read(workflow), root);
+});
+
 test("explicit flags override environment variables, which override config files", (t) => {
 	const { run, write } = project(t);
 	write("custom workflows/ci.yaml", source.replace("@v1", `@${sha}`));
@@ -285,6 +330,54 @@ test("preview, fix, strict scan, and validation agree on a subpath reference", (
 	run(["validate", "--strict-mode"], { ...offline, status: 4 });
 });
 
+test("target existence is opt-in, case-sensitive and separate from commit-only validation", (t) => {
+	const { run, write, read } = project(t);
+	const pinned = source.replace("@v1", `@${sha}`);
+	write(workflow, pinned);
+	const root = "b".repeat(40);
+	const setup = "c".repeat(40);
+	write(
+		"github.mjs",
+		`
+		globalThis.fetch = async (url) => {
+			const base = "https://api.github.com/repos/demo/tools/git/";
+			if (url === base + "commits/${sha}") {
+				return Response.json({ sha: "${sha}", tree: {sha: "${root}"} });
+			}
+			if (url === base + "trees/${root}") {
+				return Response.json({sha: "${root}", truncated:false, tree:[
+					{path:"Setup", type:"tree", mode:"040000", sha:"${setup}"},
+				]});
+			}
+			if (url === base + "trees/${setup}") {
+				return Response.json({sha: "${setup}", truncated:false, tree:[
+					{path:"action.yaml", type:"blob", mode:"100644", sha:"${sha}"},
+				]});
+			}
+			return Response.json({}, {status:404});
+		};
+	`,
+	);
+	const offline = { offlineAPI: true };
+	const args = ["validate", "--strict-mode"];
+	const ordinary = run(args, offline);
+	assert.match(ordinary.stdout, /^Verified 1/);
+	assert.equal(ordinary.stderr, "");
+	const missing = run([...args, "--check-targets"], { ...offline, status: 4 });
+	assert.match(missing.stdout, /Commit and target existence.*Unverified 1/);
+	assert.match(
+		missing.stderr,
+		/setup\/action\.yml or setup\/action\.yaml.*\[unresolved_ref\]/,
+	);
+	assert.equal(read(workflow), pinned);
+
+	write(workflow, pinned.replace("tools/setup", "tools/Setup"));
+	write("pinsha.yml", "checkTargets: true\n");
+	const found = run([...args, "--verbose", "-c", "pinsha.yml"], offline);
+	assert.match(found.stdout, /Commit and target existence.*Verified 1/);
+	assert.match(found.stderr, /Found Setup\/action\.yaml/);
+});
+
 test("pin and validate explain API failures on stderr without exposing request data", (t) => {
 	const { run, write, read } = project(t);
 	const env = { GITHUB_TOKEN: "private-test-token" };
@@ -356,6 +449,100 @@ test("failed and partially successful pin operations have distinct exit codes", 
 	assert.equal(
 		read(".github/workflows/extra.yml"),
 		source.replace("@v1", `@${sha}`),
+	);
+});
+
+test("repository scans check discovered and explicit manifests once with strict mode and baselines", (t) => {
+	const { run, write, read } = project(t);
+	const manifest =
+		"runs:\n  using: composite\n  steps:\n    - uses: demo/tools@v1\n";
+	const pinned = manifest.replace("@v1", `@${sha}`);
+	const nested = ".github/actions/example/action.yaml";
+	const custom = "additional tools/helper/action.yml";
+	write(workflow, source.replace("@v1", `@${sha}`));
+	write("action.yml", pinned);
+	write(nested, manifest);
+	write(custom, pinned);
+	write(".github/actions/example/metadata.yml", "invalid: [");
+	write("config.yml", "invalid: [");
+	const normal = ["scan", "--strict-mode", "-o", "json"];
+	assert.equal(JSON.parse(run(normal).stdout).report.totalFiles, 1);
+	const selection = [
+		...normal,
+		"--repository",
+		"--manifest",
+		custom,
+		"--manifest",
+		"./action.yml",
+		"--manifest",
+		nested,
+	];
+	const { stdout, stderr } = run([...selection, "--github-annotations"], {
+		status: 4,
+	});
+	const { report } = JSON.parse(stdout);
+	assert.deepEqual(
+		report.results.map(({ file }) => file),
+		[nested, workflow, "action.yml", custom],
+	);
+	assert.equal(report.totalUnpinned, 1);
+	assert.equal(report.results[0].actions[0].line, 4);
+	assert.match(
+		stderr,
+		/::error file=\.github\/actions\/example\/action.yaml,line=4,/,
+	);
+	write("base.json", stdout);
+	const compare = [...selection, "--baseline", "base.json"];
+	assert.deepEqual(JSON.parse(run(compare).stdout).report.baseline, {
+		new: 0,
+		existing: 1,
+		resolved: 0,
+	});
+	write(custom, manifest);
+	assert.deepEqual(
+		JSON.parse(run(compare, { status: 4 }).stdout).report.baseline,
+		{ new: 1, existing: 1, resolved: 0 },
+	);
+
+	write(".pinsha.yml", `ignoreFiles: ["${custom}", ".github/actions/**"]\n`);
+	assert.equal(
+		JSON.parse(run([...selection, "-c", ".pinsha.yml"]).stdout).report
+			.totalFiles,
+		2,
+	);
+	assert.match(
+		run([...selection, "-f", nested], { status: 1 }).stderr,
+		/Cannot overwrite/,
+	);
+	assert.equal(read(nested), manifest);
+});
+
+test("repository discovery rejects missing or unsafe selections and incompatible CLI flags", (t) => {
+	const { run } = project(t);
+	for (const [args, reason] of [
+		[["scan", "--manifest", "action.yml"], /requires scan --repository/],
+		[["scan", "--repository", "-w", ".github/workflows"], /--workflows-path/],
+		[
+			["scan", "--repository", "--manifest", "missing/action.yml"],
+			/manifest not found/,
+		],
+		[
+			["scan", "--repository", "--manifest", "../action.yaml"],
+			/repository-relative/,
+		],
+		[["pin", "--repository"], /unknown option/],
+		[["validate", "--manifest", "action.yml"], /unknown option/],
+	]) {
+		const result = run(args, { status: 1 });
+		assert.equal(result.stdout, "");
+		assert.match(result.stderr, reason);
+	}
+	assert.match(
+		run(["scan", "--repository"], {
+			env: { PINSHA_WORKFLOWS_PATH: "other" },
+			status: 1,
+		}).stderr,
+		/workflowsPath/,
 	);
 });
 

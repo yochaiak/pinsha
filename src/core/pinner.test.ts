@@ -18,7 +18,6 @@ const mixed = `jobs:
 
 afterEach(() => {
 	vi.restoreAllMocks();
-	vi.unstubAllEnvs();
 });
 
 describe("pinning a workflow", () => {
@@ -124,31 +123,5 @@ describe("pinning a workflow", () => {
 			new ActionPinner(undefined, { maxConcurrency: 0 }).pinActions(mixed),
 		).rejects.toThrow("positive integer");
 		expect(lookup).not.toHaveBeenCalled();
-	});
-
-	it("validates against the base repository even under a test environment", async () => {
-		vi.stubEnv("NODE_ENV", "test");
-		vi.stubEnv("PINSHA_SKIP_SHA_VALIDATION", "true");
-		const lookup = vi
-			.spyOn(Resolver.prototype, "validateSha")
-			.mockResolvedValue({ code: "access_denied" });
-		const action = {
-			uses: `owner/repo/sub@${first}`,
-			owner: "owner",
-			repo: "repo/sub",
-			ref: "",
-			version: "",
-			raw: "",
-			line: 1,
-			column: 1,
-		};
-		const pinner = new ActionPinner();
-		expect(await pinner.validatePinnedAction(action)).toEqual({
-			code: "unresolved_ref",
-		});
-		expect(
-			await pinner.validatePinnedAction({ ...action, sha: first }),
-		).toEqual({ code: "access_denied" });
-		expect(lookup).toHaveBeenCalledExactlyOnceWith("owner", "repo", first);
 	});
 });

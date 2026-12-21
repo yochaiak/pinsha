@@ -1,14 +1,13 @@
-import type { ActionPinner } from "../core/pinner.js";
+import { ActionValidator, type CheckResult } from "../core/validator.js";
 import { describeFailure } from "../resolvers/lookup-failure.js";
-import type { CLIOptions, GitHubAction, LookupResult } from "../types/index.js";
+import type { CLIOptions, GitHubAction } from "../types/index.js";
 import type { ValidateCommandResult } from "../utils/command-result.js";
 import { mapLimit } from "../utils/concurrency.js";
 import { exitManager } from "../utils/exit-manager.js";
 import { ConsoleLogger, type Logger } from "../utils/logger.js";
-import { getRepoKey } from "../utils/repo-utils.js";
 import { actionStatus } from "../utils/report-metrics.js";
 import { sanitizeError } from "../utils/sanitize.js";
-import { checkParseErrors, createPinner, scanWorkflows } from "./workflows.js";
+import { checkParseErrors, scanWorkflows } from "./workflows.js";
 
 export class ValidateCommand {
 	constructor(
@@ -23,7 +22,6 @@ export class ValidateCommand {
 			data: { valid: 0, unpinned: 0, invalid: 0, skipped: 0, offenders: [] },
 		};
 		const { data } = result;
-		let pinner: ActionPinner | undefined;
 		try {
 			this.logger.debugOptions("Validating workflows", this.options);
 			const results = await scanWorkflows(this.options);
@@ -34,32 +32,25 @@ export class ValidateCommand {
 				this.logger.warn("No workflow files found.");
 			}
 
-			// Verify each repository + commit just once across steps and files.
+			// Count each use while verifying each distinct target only once.
+			const validator = new ActionValidator(this.options);
 			const targets = new Map<string, GitHubAction>();
 			const entries = results.flatMap(({ file, actions }) =>
 				actions.map((action) => {
 					const status = actionStatus(action);
-					const key =
-						status === "Pinned"
-							? `${getRepoKey(action.owner, action.repo)}@${action.sha}`.toLowerCase()
-							: undefined;
+					const key = status === "Pinned" ? validator.key(action) : undefined;
 					if (key) targets.set(key, action);
 					return { file, action, status, key };
 				}),
 			);
-			const checks = new Map<string, LookupResult>();
-			if (targets.size) {
-				const resolver = await createPinner(this.options, this.logger);
-				pinner = resolver;
-				await mapLimit(
-					[...targets],
-					this.options.maxConcurrency ?? 5,
-					async ([key, action]) => {
-						checks.set(key, await resolver.validatePinnedAction(action));
-					},
-				);
-			}
-
+			const checks = new Map<string, CheckResult>();
+			await mapLimit(
+				[...targets],
+				this.options.maxConcurrency ?? 5,
+				async ([key, action]) => {
+					checks.set(key, await validator.check(action));
+				},
+			);
 			for (const { file, action, status, key } of entries) {
 				const location = `${file}:${action.line}  ${action.uses}`;
 				const check = key ? checks.get(key) : undefined;
@@ -68,7 +59,9 @@ export class ValidateCommand {
 					this.logger.debug(`Skipped ${location}`);
 				} else if (check && "sha" in check) {
 					data.valid++;
-					this.logger.debug(`Verified ${location}`);
+					this.logger.debug(
+						`Verified ${location}${check.target ? `  Found ${check.target}` : ""}`,
+					);
 				} else {
 					const issue = key ? "invalid" : "unpinned";
 					data[issue]++;
@@ -79,16 +72,28 @@ export class ValidateCommand {
 						issue,
 						...check,
 					});
+					if (!check) {
+						this.logger.warn(`${status}  ${location}`);
+						continue;
+					}
+					const scope = check.target ? ` target ${check.target}` : "";
+					const reason =
+						check.target && check.code === "unresolved_ref"
+							? action.kind === "reusable-workflow"
+								? "Expected a regular .yml or .yaml file directly in .github/workflows. Check the path and case."
+								: "Expected a regular action manifest. Check the directory and case."
+							: describeFailure(check);
 					this.logger.warn(
-						check
-							? `Could not verify  ${location}  [${check.code}] ${describeFailure(check)}`
-							: `${status}  ${location}`,
+						`Could not verify${scope}  ${location}  [${check.code}] ${reason}`,
 					);
 				}
 			}
 
+			const label = this.options.checkTargets
+				? "Commit and target existence  ·  "
+				: "";
 			console.log(
-				`Verified ${data.valid}  ·  Unpinned ${data.unpinned}  ·  Unverified ${data.invalid}  ·  Skipped ${data.skipped}`,
+				`${label}Verified ${data.valid}  ·  Unpinned ${data.unpinned}  ·  Unverified ${data.invalid}  ·  Skipped ${data.skipped}`,
 			);
 			result.exitCode = exitManager.setExitCode({
 				command: "validate",
@@ -104,8 +109,6 @@ export class ValidateCommand {
 				command: "validate",
 				error: result.error,
 			});
-		} finally {
-			pinner?.destroy();
 		}
 		return result;
 	}

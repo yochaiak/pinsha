@@ -1,7 +1,7 @@
 import { retry } from "@octokit/plugin-retry";
 import { throttling } from "@octokit/plugin-throttling";
 import { Octokit } from "@octokit/rest";
-import type { LookupResult } from "../types/index.js";
+import type { LookupFailure, LookupResult } from "../types/index.js";
 import { getResolutionKey, isRepository } from "../utils/action-key.js";
 import {
 	GitLsRemoteResolver,
@@ -16,6 +16,12 @@ const GitHub = Octokit.plugin(throttling, retry);
 function isFullSha(value: unknown): value is string {
 	return typeof value === "string" && /^[a-f0-9]{40}$/i.test(value);
 }
+
+export type CommitResult = { sha: string; treeSha?: string } | LookupFailure;
+
+// Keep only regular file names and child tree IDs.
+export type DirectoryResult =
+	{ files: Set<string>; directories: Map<string, string> } | LookupFailure;
 
 interface ResolverOptions extends GitResolverOptions {
 	useGitResolverFirst?: boolean;
@@ -147,7 +153,7 @@ export class Resolver {
 		owner: string,
 		repo: string,
 		sha: string,
-	): Promise<LookupResult> {
+	): Promise<CommitResult> {
 		if (!isRepository(owner, repo) || !isFullSha(sha))
 			return { code: "unresolved_ref" };
 		try {
@@ -159,8 +165,53 @@ export class Resolver {
 			});
 			return typeof data?.sha === "string" &&
 				data.sha.toLowerCase() === sha.toLowerCase()
-				? { sha: data.sha }
+				? {
+						sha: data.sha,
+						...(isFullSha(data.tree?.sha) && { treeSha: data.tree.sha }),
+					}
 				: { code: "unresolved_ref" };
+		} catch (error) {
+			return apiFailure(error);
+		}
+	}
+
+	/** Walk only the requested directories. Never fetch a blob or follow a URL from the response. */
+	async readDirectory(
+		owner: string,
+		repo: string,
+		treeSha: string,
+	): Promise<DirectoryResult> {
+		if (!isRepository(owner, repo) || !isFullSha(treeSha))
+			return { code: "api_error" };
+		try {
+			const { data } = await this.api.git.getTree({
+				owner,
+				repo,
+				tree_sha: treeSha,
+				request: requestOptions(),
+			});
+			if (
+				data?.sha !== treeSha ||
+				data.truncated !== false ||
+				!Array.isArray(data.tree)
+			) {
+				return { code: "api_error" };
+			}
+			const files = new Set<string>();
+			const directories = new Map<string, string>();
+			for (const item of data.tree) {
+				if (typeof item?.path !== "string" || !isFullSha(item.sha))
+					return { code: "api_error" };
+				if (item.type === "tree" && item.mode === "040000") {
+					directories.set(item.path, item.sha);
+				} else if (
+					item.type === "blob" &&
+					(item.mode === "100644" || item.mode === "100755")
+				) {
+					files.add(item.path);
+				}
+			}
+			return { files, directories };
 		} catch (error) {
 			return apiFailure(error);
 		}

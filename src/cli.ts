@@ -9,6 +9,8 @@ async function optionsFor(command: Command): Promise<CLIOptions> {
 		gitResolver,
 		includePrRefs,
 		patch,
+		repository,
+		manifest,
 		unsafeAllowInsecureSsl,
 		unsafeAllowInsecureSsh,
 		...flags
@@ -21,12 +23,22 @@ async function optionsFor(command: Command): Promise<CLIOptions> {
 		...(unsafeAllowInsecureSsl && { unsafeAllowInsecureSSL: true }),
 		...(unsafeAllowInsecureSsh && { unsafeAllowInsecureSSH: true }),
 	});
-	// Accept baseline and patch mode only through explicit CLI arguments.
-	return {
-		...options,
-		...(baseline !== undefined && { baseline }),
-		...(patch && { patch: true }),
-	};
+	// Scan scope, the trusted baseline and patch mode require explicit CLI arguments.
+	if (manifest && !repository)
+		throw new Error("--manifest requires scan --repository.");
+	if (
+		repository &&
+		(flags.workflowsPath !== undefined ||
+			options.workflowsPath !== ".github/workflows")
+	)
+		throw new Error(
+			"Use either --repository or --workflows-path. Remove any custom workflowsPath setting for repository discovery.",
+		);
+	if (baseline !== undefined) options.baseline = baseline;
+	if (repository) options.repository = true;
+	if (manifest) options.manifests = manifest;
+	if (patch) options.patch = true;
+	return options;
 }
 
 // Keep network clients out of the help, init and scan startup paths.
@@ -69,6 +81,7 @@ export async function setupCLI(): Promise<Command> {
 			`
 Examples:
   pinsha scan --strict-mode
+  pinsha scan --repository --manifest tools/setup/action.yml
   pinsha scan -o markdown -f report.md
   pinsha pin --dry-run
   pinsha pin --patch > pinsha.patch
@@ -95,6 +108,15 @@ Examples:
 			);
 	}
 	workflows("scan", "Report floating references without contacting GitHub")
+		.option(
+			"--repository",
+			"Scan workflows and action manifests at the root and under .github/actions",
+		)
+		.option<string[]>(
+			"--manifest <path>",
+			"Include another action.yml or action.yaml with --repository (repeatable)",
+			(value, previous = []) => [...previous, value],
+		)
 		.option("--github-annotations", "Emit GitHub Actions annotations on stderr")
 		.addOption(
 			new Option("-o, --output-format <format>", "Report format").choices([
@@ -111,6 +133,10 @@ Examples:
 		.option(
 			"--baseline <path>",
 			"Compare with a trusted JSON report from a base revision",
+		)
+		.option(
+			"--trace-local",
+			"Follow local reusable workflows and composite actions inside this checkout",
 		)
 		.action(async (_, cmd) => {
 			const options = await optionsFor(cmd);
@@ -134,6 +160,10 @@ Examples:
 			await pinCommand(options);
 		});
 	workflows("validate", "Check full commit SHAs against the GitHub API")
+		.option(
+			"--check-targets",
+			"Also check that the action manifest or reusable workflow file exists",
+		)
 		.option("--strict-mode", "Fail on unpinned or unverifiable references")
 		.action(async (_, cmd) => {
 			const options = await optionsFor(cmd);

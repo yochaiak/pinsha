@@ -11,6 +11,15 @@ export function scanWorkflows(options: CLIOptions): Promise<ScanResult[]> {
 	).scanWorkflows();
 }
 
+export async function scanRepository(
+	options: CLIOptions,
+): Promise<ScanResult[]> {
+	const { RepositoryDiscovery } = await import("../core/discovery.js");
+	const discovery = new RepositoryDiscovery(options.ignoreFiles);
+	const files = await discovery.files(options.manifests);
+	return new WorkflowScanner(undefined, undefined, options).scanFiles(files);
+}
+
 export async function createPinner(
 	options: CLIOptions,
 	logger: Logger,

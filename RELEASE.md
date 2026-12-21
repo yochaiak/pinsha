@@ -31,7 +31,7 @@ The trusted publisher on npm is bound to `yochaiak/pinsha`, `release.yml` and th
 gh workflow run release.yml --ref "v$version" -f npm=true
 ```
 
-Check `npm view "@yochaiak/pinsha@$version" version dist.integrity` and install the published version in a fresh project. Keep GitHub archive instructions usable independently of registry access. Never commit tokens or print them in release logs.
+The workflow waits for the version to become public and compares the downloaded npm archive byte for byte with the tested GitHub archive. If the version already exists on npm, dispatching the job verifies its bytes without publishing again. Check `npm view "@yochaiak/pinsha@$version" version dist.integrity` and install the published version in a fresh project. Keep GitHub archive instructions usable independently of registry access. Never commit tokens or print them in release logs.
 
 If CI lacks npm publishing access, an authorized maintainer with [npm two-factor authentication](https://docs.npmjs.com/configuring-two-factor-authentication/) can publish the verified GitHub archive directly. From an empty directory, set `version` to the release number without the leading `v` and run these commands.
 
