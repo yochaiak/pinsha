@@ -9,7 +9,7 @@ Use Node.js 22.12 or newer. From the root of your project, install [`@yochaiak/p
 If you installed the original v1.0.0 GitHub archive, run `npm uninstall pinsha` before installing the scoped package. Both provide the same executable.
 
 ```sh
-npm install -D "@yochaiak/pinsha@1.5.0"
+npm install -D "@yochaiak/pinsha@1.5.1"
 npx pinsha --version
 ```
 
@@ -17,10 +17,10 @@ Commit `package.json` and `package-lock.json` so teammates and CI install the sa
 
 ### Install from GitHub
 
-[GitHub Releases](https://github.com/yochaiak/pinsha/releases/tag/v1.5.0) provides the same package and a SHA-256 checksum. If you prefer to install directly from GitHub, use the following command.
+[GitHub Releases](https://github.com/yochaiak/pinsha/releases/tag/v1.5.1) provides the same package and a SHA-256 checksum. If you prefer to install directly from GitHub, use the following command.
 
 ```sh
-npm install -D https://github.com/yochaiak/pinsha/releases/download/v1.5.0/yochaiak-pinsha-1.5.0.tgz
+npm install -D https://github.com/yochaiak/pinsha/releases/download/v1.5.1/yochaiak-pinsha-1.5.1.tgz
 ```
 
 ## First run
@@ -282,7 +282,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: yochaiak/pinsha@496875ba4daf9f50d7313eeb4c29b5d1f5a77c67 # action/v1.5.0
+      - uses: yochaiak/pinsha@a32db97d1daf1ec6297d1191a4245ee3058f021b # action/v1.5.1
 ```
 
 The default `workflows-path` is `.github/workflows`. Set it to another directory relative to the checkout to scan that directory. The `strict-mode` and `github-annotations` inputs default to `true`. Set `strict-mode: "false"` to report findings without failing the check. GitHub-hosted Linux, macOS and Windows runners are covered by the action's smoke tests.
@@ -383,7 +383,7 @@ jobs:
         with:
           path: candidate
           persist-credentials: false
-      - uses: yochaiak/pinsha@496875ba4daf9f50d7313eeb4c29b5d1f5a77c67 # action/v1.5.0
+      - uses: yochaiak/pinsha@a32db97d1daf1ec6297d1191a4245ee3058f021b # action/v1.5.1
         with:
           workspace-path: candidate
           baseline-workspace: trusted
@@ -422,7 +422,7 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - name: Install Pinsha
-        run: npm --prefix "$RUNNER_TEMP/pinsha-tool" install --ignore-scripts --no-audit "@yochaiak/pinsha@1.5.0"
+        run: npm --prefix "$RUNNER_TEMP/pinsha-tool" install --ignore-scripts --no-audit "@yochaiak/pinsha@1.5.1"
       - name: Read the trusted baseline
         working-directory: base
         run: |
@@ -482,6 +482,13 @@ updates:
 ```
 
 An inline version comment, such as `# v7.0.1` in the example above, keeps the intended release visible next to the commit. Review the upstream changes and the new SHA in the pull request, then check its Pinsha result before merging. [Dependabot support for Actions](https://docs.github.com/en/code-security/reference/supply-chain-security/supported-ecosystems-and-repositories#github-actions) · [Reviewing Dependabot pull requests](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/managing-pull-requests-for-dependency-updates)
+
+An update from checkout v7.0.0 to v7.0.1 can show both the commit and release label changing.
+
+```diff
+-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+```
 
 ## Exit codes
 
