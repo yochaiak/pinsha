@@ -22,22 +22,19 @@ export async function checkReportPath(
 	file: string,
 	inputs: Array<{ file: string }>,
 ): Promise<void> {
-	const output = path.resolve(file);
 	const name = path.basename(file).normalize().toLowerCase();
 	const candidates = inputs
-		.map((input) => path.resolve(input.file))
+		.map((input) => input.file)
 		.filter((input) => path.basename(input).normalize().toLowerCase() === name);
 	if (!candidates.length) return;
-	const target = await statIfPresent(output);
+	// Let the filesystem resolve a directory symlink before interpreting '..'.
+	const target = await statIfPresent(file);
 	for (const input of candidates) {
 		const existing = target && (await statIfPresent(input));
-		if (
-			input === output ||
-			(target &&
-				existing &&
-				existing.dev === target.dev &&
-				existing.ino === target.ino)
-		) {
+		const matches = target
+			? existing && existing.dev === target.dev && existing.ino === target.ino
+			: path.resolve(input) === path.resolve(file);
+		if (matches) {
 			throw new Error(
 				`Cannot overwrite an input file with a Pinsha report: ${file}`,
 			);

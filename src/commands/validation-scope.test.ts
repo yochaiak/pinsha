@@ -1,4 +1,11 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+	mkdir,
+	mkdtemp,
+	readFile,
+	rm,
+	symlink,
+	writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -218,4 +225,22 @@ describe("validation scope", () => {
 		);
 		expect(Resolver.prototype.validateSha).not.toHaveBeenCalled();
 	});
+
+	it.skipIf(process.platform === "win32")(
+		"protects a workflow when a report path traverses a symlink before its parent segment",
+		async () => {
+			const input = job("org/tools@v1");
+			await write(workflow, input);
+			await mkdir(".github/workflows/nested");
+			await symlink(join(root, ".github/workflows/nested"), ".github/alias");
+			const result = await new ValidateCommand({
+				files: [workflow],
+				outputFormat: "json",
+				outputFile: ".github/alias/../main.yml",
+			}).execute();
+			expect(result.exitCode).toBe(1);
+			expect(result.error).toContain("Cannot overwrite an input file");
+			expect(await readFile(workflow, "utf8")).toBe(input);
+		},
+	);
 });
