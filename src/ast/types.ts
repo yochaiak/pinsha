@@ -3,6 +3,8 @@
  * Core types for the AST-based scanner and pinner
  */
 
+import type { LookupResult } from "../types/index.js";
+
 // YAML Addressing
 export type YamlPath = Array<string | number>;
 
@@ -20,6 +22,7 @@ export interface YamlScalarBinding {
 	nodeRange: SourceSlice; // scalar or alias, including quotes
 	valueRange: SourceSlice; // source span, excluding trailing comments
 	style: ScalarStyle;
+	inFlow?: boolean;
 	isAlias: boolean;
 	anchorName?: string; // if defined at source
 	sharedOutsideUses?: boolean;
@@ -59,6 +62,7 @@ export interface ActionRef {
 }
 
 export interface VisitorContext {
+	annotateVersion?: boolean;
 	filePath: string;
 	content: string;
 	eol: "\n" | "\r\n";
@@ -71,4 +75,4 @@ export interface TextEdit {
 	text: string;
 }
 // Resolution map
-export type ResolutionMap = Map<string, string>; // "owner/repo@ref" -> SHA
+export type ResolutionMap = Map<string, LookupResult>; // "owner/repo@ref" -> commit or failure

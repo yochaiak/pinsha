@@ -1,5 +1,6 @@
 import type { ActionPinner } from "../core/pinner.js";
-import type { CLIOptions, GitHubAction } from "../types/index.js";
+import { describeFailure } from "../resolvers/lookup-failure.js";
+import type { CLIOptions, GitHubAction, LookupResult } from "../types/index.js";
 import type { ValidateCommandResult } from "../utils/command-result.js";
 import { mapLimit } from "../utils/concurrency.js";
 import { exitManager } from "../utils/exit-manager.js";
@@ -46,7 +47,7 @@ export class ValidateCommand {
 					return { file, action, status, key };
 				}),
 			);
-			const verified = new Set<string>();
+			const checks = new Map<string, LookupResult>();
 			if (targets.size) {
 				const resolver = await createPinner(this.options, this.logger);
 				pinner = resolver;
@@ -54,17 +55,18 @@ export class ValidateCommand {
 					[...targets],
 					this.options.maxConcurrency ?? 5,
 					async ([key, action]) => {
-						if (await resolver.validatePinnedAction(action)) verified.add(key);
+						checks.set(key, await resolver.validatePinnedAction(action));
 					},
 				);
 			}
 
 			for (const { file, action, status, key } of entries) {
 				const location = `${file}:${action.line}  ${action.uses}`;
+				const check = key ? checks.get(key) : undefined;
 				if (status === "Skipped") {
 					data.skipped++;
 					this.logger.debug(`Skipped ${location}`);
-				} else if (key && verified.has(key)) {
+				} else if (check && "sha" in check) {
 					data.valid++;
 					this.logger.debug(`Verified ${location}`);
 				} else {
@@ -75,18 +77,19 @@ export class ValidateCommand {
 						action: action.uses,
 						line: action.line,
 						issue,
+						...check,
 					});
-					this.logger.warn(`${key ? "Could not verify" : status}  ${location}`);
+					this.logger.warn(
+						check
+							? `Could not verify  ${location}  [${check.code}] ${describeFailure(check)}`
+							: `${status}  ${location}`,
+					);
 				}
 			}
 
 			console.log(
 				`Verified ${data.valid}  ·  Unpinned ${data.unpinned}  ·  Unverified ${data.invalid}  ·  Skipped ${data.skipped}`,
 			);
-			if (data.invalid)
-				this.logger.warn(
-					"Check the commit, repository access, and GitHub API limits.",
-				);
 			result.exitCode = exitManager.setExitCode({
 				command: "validate",
 				strictMode: this.options.strictMode ?? false,

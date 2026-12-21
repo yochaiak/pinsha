@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import type { ResolvedRef } from "../types/index.js";
 import { isGitRef, isRepository } from "./action-key.js";
 import type { Logger } from "./logger.js";
 
@@ -16,6 +17,13 @@ export interface GitResolverOptions {
 	knownHostsPath?: string;
 	includePRRefs?: boolean;
 	maxOutputBytes?: number;
+}
+
+/** Provenance comes from the actual matched namespace, never ref spelling. */
+export function refKind(name: string): NonNullable<ResolvedRef["kind"]> {
+	if (name.startsWith("refs/tags/")) return "tag";
+	if (name.startsWith("refs/heads/")) return "branch";
+	return "other";
 }
 
 /** Exact namespaces in priority order. Never interpret a workflow ref as a glob. */
@@ -96,8 +104,8 @@ export class GitLsRemoteResolver {
 		owner: string,
 		repo: string,
 		refs: string[],
-	): Promise<Map<string, string>> {
-		const result = new Map<string, string>();
+	): Promise<Map<string, ResolvedRef>> {
+		const result = new Map<string, ResolvedRef>();
 		if (!isRepository(owner, repo)) return result;
 
 		const candidates = new Map<string, string[]>();
@@ -159,7 +167,7 @@ export class GitLsRemoteResolver {
 			for (const name of names) {
 				const sha = found.get(`${name}^{}`) ?? found.get(name);
 				if (sha) {
-					result.set(ref, sha);
+					result.set(ref, { sha, kind: refKind(name) });
 					break;
 				}
 			}

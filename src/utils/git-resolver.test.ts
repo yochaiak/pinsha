@@ -52,10 +52,10 @@ describe("Git ref resolution", () => {
 			"HEAD",
 		]);
 		expect(Object.fromEntries(refs)).toEqual({
-			Stable: commit,
-			"refs/heads/Stable": branch,
-			"refs/tags/Stable": commit,
-			HEAD: branch,
+			Stable: { sha: commit, kind: "tag" },
+			"refs/heads/Stable": { sha: branch, kind: "branch" },
+			"refs/tags/Stable": { sha: commit, kind: "tag" },
+			HEAD: { sha: branch, kind: "other" },
 		});
 		expect(git).toHaveBeenCalledTimes(1);
 		expect(git).toHaveBeenCalledWith(

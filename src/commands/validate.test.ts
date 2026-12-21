@@ -25,7 +25,7 @@ describe("validate", () => {
 		workflowsPath = await fs.mkdtemp(join(tmpdir(), "pinsha-validate-"));
 		file = join(workflowsPath, "ci.yml");
 		await fs.writeFile(file, workflow);
-		vi.spyOn(Resolver.prototype, "validateSha").mockResolvedValue(true);
+		vi.spyOn(Resolver.prototype, "validateSha").mockResolvedValue({ sha: SHA });
 		vi.spyOn(console, "log").mockImplementation(() => {});
 		vi.spyOn(console, "error").mockImplementation(() => {});
 	});
@@ -65,7 +65,8 @@ describe("validate", () => {
 			workflow.replace("org/two@main", `org/two@${SHA}`),
 		);
 		vi.mocked(Resolver.prototype.validateSha).mockImplementation(
-			async (_owner, repo) => repo !== "two",
+			async (_owner, repo) =>
+				repo === "two" ? { code: "access_denied" } : { sha: SHA },
 		);
 		const result = await new ValidateCommand({
 			workflowsPath,
@@ -79,6 +80,24 @@ describe("validate", () => {
 		});
 		expect(console.error).toHaveBeenCalledWith(
 			expect.stringContaining("Could not verify"),
+		);
+	});
+
+	it("includes one cached rate limit reason at every affected location in advisory mode", async () => {
+		const failure = { code: "rate_limited", retryAfterSeconds: 18 } as const;
+		vi.mocked(Resolver.prototype.validateSha).mockResolvedValue(failure);
+		const result = await new ValidateCommand({ workflowsPath }).execute();
+		expect(Resolver.prototype.validateSha).toHaveBeenCalledTimes(1);
+		expect(result.exitCode).toBe(0);
+		expect(result.data.offenders).toMatchObject([
+			{ line: 4, issue: "invalid", ...failure },
+			{ line: 5, issue: "invalid", ...failure },
+			{ line: 8, issue: "unpinned" },
+		]);
+		expect(console.error).toHaveBeenCalledWith(
+			expect.stringContaining(
+				"[rate_limited] GitHub API rate limit reached. Retry in 18s.",
+			),
 		);
 	});
 

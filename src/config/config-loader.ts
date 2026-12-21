@@ -15,6 +15,7 @@ const configSchema = z
 		outputFormat: z.enum(["json", "markdown", "console"]),
 		outputFile: z.string().min(1),
 		dryRun: z.boolean(),
+		annotateVersion: z.boolean(),
 		verbose: z.boolean(),
 		ignoreFiles: z.array(z.string()),
 		strictMode: z.boolean(),

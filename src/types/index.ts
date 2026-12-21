@@ -25,9 +25,12 @@ export interface GitHubAction {
 	isDynamic?: boolean;
 }
 
+export type VersionComment = { tag: string } | { skipped: string };
+
 export interface PinnedAction extends GitHubAction {
 	sha: string;
 	originalVersion: string;
+	versionComment?: VersionComment;
 }
 
 // Keep parser positions available to CLI reporters without adding fields to JSON.
@@ -66,6 +69,25 @@ export interface ScanReport {
 	};
 }
 
+export interface ResolvedRef {
+	sha: string;
+	kind?: "tag" | "branch" | "other";
+}
+
+export interface LookupFailure {
+	code:
+		| "unresolved_ref"
+		| "not_found_or_inaccessible"
+		| "authentication_failed"
+		| "access_denied"
+		| "rate_limited"
+		| "network_error"
+		| "api_error";
+	retryAfterSeconds?: number;
+}
+
+export type LookupResult = ResolvedRef | LookupFailure;
+
 export interface PinResult {
 	file: string;
 	originalContent: string;
@@ -75,10 +97,12 @@ export interface PinResult {
 		action: GitHubAction;
 		reason: "local" | "docker" | "already-pinned" | "excluded" | "dynamic";
 	}>;
-	actionsFailed: Array<{
-		action: GitHubAction;
-		error: string;
-	}>;
+	actionsFailed: Array<
+		Partial<LookupFailure> & {
+			action: GitHubAction;
+			error: string;
+		}
+	>;
 	success: boolean;
 	error?: string;
 }
@@ -92,6 +116,7 @@ export interface ConfigOptions {
 	githubAnnotations?: boolean;
 	outputFile?: string;
 	dryRun?: boolean;
+	annotateVersion?: boolean;
 	verbose?: boolean;
 	ignoreFiles?: Array<string>;
 	strictMode?: boolean;
@@ -109,4 +134,5 @@ export interface ConfigOptions {
 export interface CLIOptions extends ConfigOptions {
 	baseline?: string;
 	config?: string;
+	patch?: boolean;
 }

@@ -80,4 +80,10 @@ describe("command dispatch", () => {
 		await run("init");
 		expect(initCommand).toHaveBeenCalledWith("yaml");
 	});
+	it("passes the patch flag through without requiring a separate dry run", async () => {
+		await run("pin", "--patch");
+		expect(pinCommand).toHaveBeenCalledWith(
+			expect.objectContaining({ patch: true }),
+		);
+	});
 });

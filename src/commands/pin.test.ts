@@ -127,6 +127,28 @@ describe("pin", () => {
 		expect(await fs.readFile(file, "utf8")).toBe(workflow);
 	});
 
+	it("provides structured lookup reasons and retry advice per failed use", async () => {
+		const failure = { code: "rate_limited", retryAfterSeconds: 33 } as const;
+		vi.mocked(Resolver.prototype.resolveBatch).mockResolvedValue(
+			new Map([["v1", failure]]),
+		);
+		const result = await new PinCommand({
+			workflowsPath,
+			includeOnlyActions: ["org/tool"],
+		}).execute();
+		expect(
+			result.data.details.filter((detail) => detail.status === "failed"),
+		).toMatchObject([
+			{ action: "org/tool/subpath@v1", status: "failed", ...failure },
+		]);
+		expect(console.error).toHaveBeenCalledWith(
+			expect.stringContaining(
+				"[rate_limited] GitHub API rate limit reached. Retry in 33s.",
+			),
+		);
+		expect(await fs.readFile(file, "utf8")).toBe(workflow);
+	});
+
 	it("returns a partial failure and saves only the successfully resolved ref", async () => {
 		vi.mocked(Resolver.prototype.resolveBatch).mockResolvedValue(
 			new Map([["v1", { sha: SHA }]]),
@@ -213,5 +235,90 @@ describe("pin", () => {
 		expect(console.error).toHaveBeenCalledWith(
 			expect.stringContaining("No workflow files"),
 		);
+	});
+
+	describe("patch mode", () => {
+		beforeEach(() => {
+			vi.spyOn(process, "cwd").mockReturnValue(workflowsPath);
+			vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+		});
+
+		it("emits exactly one patch to stdout and leaves the workflow alone", async () => {
+			const result = await new PinCommand({
+				workflowsPath,
+				patch: true,
+				verbose: true,
+				dryRun: true,
+			}).execute();
+			expect(result).toMatchObject({
+				success: true,
+				exitCode: 0,
+				data: { pinned: 2, skipped: 3 },
+			});
+			expect(console.log).not.toHaveBeenCalled();
+			expect(console.error).toHaveBeenCalledWith(
+				expect.stringContaining("Would pin 2"),
+			);
+			expect(process.stdout.write).toHaveBeenCalledExactlyOnceWith(
+				expect.stringContaining(
+					`+      - uses: 'org/tool/subpath@${SHA}' # keep me\n+      - uses: other/tool@${SHA}\n`,
+				),
+			);
+			expect(await fs.readFile(file, "utf8")).toBe(workflow);
+		});
+
+		it("emits nothing on clean inputs", async () => {
+			await pinCommand({
+				workflowsPath,
+				patch: true,
+				includeOnlyActions: ["org/existing"],
+			});
+			expect(process.exitCode).toBe(0);
+			expect(process.stdout.write).not.toHaveBeenCalled();
+			expect(console.log).not.toHaveBeenCalled();
+		});
+
+		it.each([
+			["dynamic", `org/tool@\${{ matrix.version }}`],
+			["unresolved", "org/tool@missing"],
+		])(
+			"withholds successful edits if another ref is %s",
+			async (_, replacement) => {
+				const content = workflow.replace("other/tool@main", replacement);
+				await fs.writeFile(file, content);
+				const result = await new PinCommand({
+					workflowsPath,
+					patch: true,
+				}).execute();
+				expect(result).toMatchObject({
+					success: false,
+					exitCode: 2,
+					data: { pinned: 1, failed: 1 },
+				});
+				expect(process.stdout.write).not.toHaveBeenCalled();
+				expect(console.error).toHaveBeenCalledWith(
+					expect.stringContaining("No patch emitted"),
+				);
+				expect(await fs.readFile(file, "utf8")).toBe(content);
+			},
+		);
+
+		it("refuses to preview an input changed during resolution", async () => {
+			const content = `${workflow}# change\n`;
+			vi.mocked(Resolver.prototype.resolveBatch).mockImplementationOnce(
+				async () => {
+					await fs.writeFile(file, content);
+					return resolved;
+				},
+			);
+			const result = await new PinCommand({
+				workflowsPath,
+				patch: true,
+			}).execute();
+			expect(result.exitCode).toBe(2);
+			expect(result.warnings[0]).toContain("changed during pinning");
+			expect(process.stdout.write).not.toHaveBeenCalled();
+			expect(await fs.readFile(file, "utf8")).toBe(content);
+		});
 	});
 });
