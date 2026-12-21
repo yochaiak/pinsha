@@ -25,6 +25,29 @@ inputs:
     description: Report findings on the affected workflow lines in GitHub Actions.
     required: false
     default: "true"
+  job-summary:
+    description: Append scan totals to the GitHub Actions job summary.
+    required: false
+    default: "true"
+outputs:
+  complete:
+    description: True when the scan completed, including strict policy failures. Incomplete scans omit all counts.
+  files:
+    description: Number of candidate files checked.
+  pinned:
+    description: Number of pinned remote references.
+  unpinned:
+    description: Number of unpinned remote references, including dynamic references.
+  skipped:
+    description: Number of local and Docker references skipped.
+  pin-coverage:
+    description: Numeric percentage of remote references pinned, when any are present.
+  new:
+    description: Newly unpinned references in a baseline comparison.
+  existing:
+    description: Unpinned references also found in the trusted baseline.
+  resolved:
+    description: Baseline findings absent from the candidate.
 runs:
   using: node24
   main: action/index.mjs
