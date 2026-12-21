@@ -55,7 +55,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: yochaiak/pinsha@9395d0c4358843353148870f76fdcf2a00bb4189 # action/v1.1.0
+      - uses: yochaiak/pinsha@e6df374788153fe7150593ede54f41b09d6e3346 # action/v1.2.0
 ```
 
 The action uses strict mode and adds annotations by default. For gradual adoption, the CLI can compare a scan with a trusted baseline and report the new findings. [CI setup and baseline examples](https://yochaiak.github.io/pinsha/docs.html#continuous-integration)
