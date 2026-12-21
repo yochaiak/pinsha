@@ -47,7 +47,7 @@ describe("published examples", () => {
 			]),
 		);
 	});
-	it("uses the scoped package and matching version in all quick starts", async () => {
+	it("uses the matching GitHub archive in every quick start", async () => {
 		const version = await getPackageVersion();
 		const archive = `https://github.com/yochaiak/pinsha/releases/download/v${version}/yochaiak-pinsha-${version}.tgz`;
 		for (const file of [
@@ -57,12 +57,16 @@ describe("published examples", () => {
 			`docs/releases/v${version}.md`,
 		]) {
 			expect(await readFile(file, "utf8")).toContain(
-				`npm install -D "@yochaiak/pinsha@${version}"`,
+				`npm install -D ${archive}`,
 			);
 		}
-		for (const file of ["docs/guide.md", `docs/releases/v${version}.md`]) {
+		for (const file of [
+			"README.md",
+			"docs/guide.md",
+			`docs/releases/v${version}.md`,
+		]) {
 			expect(await readFile(file, "utf8")).toContain(
-				`npm install -D ${archive}`,
+				`npm install -D "@yochaiak/pinsha@${version}"`,
 			);
 		}
 	});

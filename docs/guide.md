@@ -4,23 +4,23 @@ Use `scan` to find moving references, `pin` to replace them, and `validate` to l
 
 ## Install
 
-Use Node.js 22.12 or newer. From the root of your project, install [`@yochaiak/pinsha` from npm](https://www.npmjs.com/package/@yochaiak/pinsha). The executable is called `pinsha`.
+Use Node.js 22.12 or newer. From the root of your project, install the verified archive from [GitHub Releases](https://github.com/yochaiak/pinsha/releases/tag/v1.7.0). The executable is called `pinsha`.
 
 If you installed the original v1.0.0 GitHub archive, run `npm uninstall pinsha` before installing the scoped package. Both provide the same executable.
 
 ```sh
-npm install -D "@yochaiak/pinsha@1.6.0"
+npm install -D https://github.com/yochaiak/pinsha/releases/download/v1.7.0/yochaiak-pinsha-1.7.0.tgz
 npx pinsha --version
 ```
 
 Commit `package.json` and `package-lock.json` so teammates and CI install the same archive with `npm ci`. Scanning works offline after installation. Pinning uses Git by default and falls back to the GitHub.com API. Validation uses the API directly.
 
-### Install from GitHub
+### Install from npm
 
-[GitHub Releases](https://github.com/yochaiak/pinsha/releases/tag/v1.6.0) provides the same package and a SHA-256 checksum. If you prefer to install directly from GitHub, use the following command.
+When the matching release appears on npm, this command installs the same package. Use the GitHub archive while registry publication is pending. [Package versions on npm](https://www.npmjs.com/package/@yochaiak/pinsha?activeTab=versions)
 
 ```sh
-npm install -D https://github.com/yochaiak/pinsha/releases/download/v1.6.0/yochaiak-pinsha-1.6.0.tgz
+npm install -D "@yochaiak/pinsha@1.7.0"
 ```
 
 ## First run
@@ -69,6 +69,24 @@ npx pinsha scan --repository --manifest tools/setup/action.yml -o markdown
 ```
 
 Repository discovery reports each matching file once, excludes unrelated YAML and applies the configured ignore patterns. Use `-w` by itself for an explicit scan directory.
+
+### Review pins across the repository
+
+Use the same `--repository` and `--manifest` flags with `scan`, `pin`, `update` and `validate` to work on the same files. For example, the following commands include standard workflows, repository action manifests and an explicitly selected composite.
+
+```sh
+npx pinsha scan --repository --manifest tools/setup/action.yml
+npx pinsha pin --repository --manifest tools/setup/action.yml --patch > pinsha.patch
+```
+
+Review a nonempty patch and apply it with `git apply --check pinsha.patch` and `git apply pinsha.patch`. Then validate the same files and follow local calls when you need to inspect additional dependencies.
+
+```sh
+npx pinsha validate --repository --manifest tools/setup/action.yml \
+  --trace-local --check-targets --strict-mode
+```
+
+Repository discovery and explicit manifests are opt-in. `--trace-local` is available on the read-only scan and validate commands. Include a traced composite explicitly with `--manifest` before you edit it.
 
 ### Trace local action calls
 
@@ -166,6 +184,8 @@ npx pinsha validate --strict-mode --check-targets
 ```
 
 After checking the full commit SHA, this option reads GitHub tree metadata for the referenced path. A step action needs an `action.yml` or `action.yaml` file at its root or subdirectory. A reusable workflow needs the exact file under `.github/workflows`. Paths are case-sensitive. The option checks that the referenced file exists and uses the same lookup diagnostics and strict exit code as commit validation. Review the source and action behavior separately.
+
+Use `--repository` and repeatable `--manifest` to include repository action files. Add `--trace-local` to check pinned references in local composite actions and reusable workflows that callers reach. An incomplete scan stops before GitHub lookups.
 
 ### Export validation results
 
@@ -436,7 +456,7 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - name: Install Pinsha
-        run: npm --prefix "$RUNNER_TEMP/pinsha-tool" install --ignore-scripts --no-audit "@yochaiak/pinsha@1.6.0"
+        run: npm --prefix "$RUNNER_TEMP/pinsha-tool" install --ignore-scripts --no-audit https://github.com/yochaiak/pinsha/releases/download/v1.7.0/yochaiak-pinsha-1.7.0.tgz
       - name: Read the trusted baseline
         working-directory: base
         run: |

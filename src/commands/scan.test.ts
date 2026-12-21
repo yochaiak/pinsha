@@ -49,7 +49,7 @@ describe("scan", () => {
 			exitCode: 4,
 			data: { totalPinned: 1, totalUnpinned: 1 },
 		});
-		expect(result.warnings[0]).toContain("pin --dry-run -w");
+		expect(result.warnings[0]).toContain("pin --repository --patch");
 		const filtered = await new ScanCommand({
 			...selection,
 			excludeActions: ["other/*"],
@@ -58,7 +58,7 @@ describe("scan", () => {
 			exitCode: 0,
 			data: { totalPinned: 1, totalUnpinned: 0 },
 		});
-		expect(filtered.warnings[0]).toContain("validate -w");
+		expect(filtered.warnings[0]).toContain("validate --repository");
 	});
 
 	it("keeps stdout parseable in verbose mode and reports exact coverage", async () => {

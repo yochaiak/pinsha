@@ -1,4 +1,4 @@
-import type { GitHubAction, ScanReport } from "../types/index.js";
+import type { CLIOptions, GitHubAction, ScanReport } from "../types/index.js";
 
 export function actionStatus(action: GitHubAction) {
 	switch (action.kind) {
@@ -18,7 +18,7 @@ export function actionStatus(action: GitHubAction) {
 
 export function getMetrics(
 	report: Pick<ScanReport, "results" | "totalPinned" | "totalUnpinned">,
-	multipleDirectories = false,
+	scope: Pick<CLIOptions, "repository" | "traceLocal"> = {},
 ): ScanReport["summary"] {
 	const { results, totalUnpinned, totalPinned } = report;
 	const total = totalPinned + totalUnpinned;
@@ -56,9 +56,11 @@ export function getMetrics(
 		);
 		if (totalUnpinned > dynamic) {
 			recommendations.push(
-				multipleDirectories
-					? "Preview each affected directory with 'pinsha pin --dry-run -w DIRECTORY' and review the resolved commits."
-					: "Preview changes with 'pinsha pin --dry-run' and review the resolved commits.",
+				scope.traceLocal
+					? "Use 'pinsha pin --repository --patch' and explicitly include traced manifests outside the default discovery paths."
+					: scope.repository
+						? "Preview a patch with 'pinsha pin --repository --patch' and reuse any --manifest flags."
+						: "Preview changes with 'pinsha pin --dry-run' and review the resolved commits.",
 			);
 		}
 		if (dynamic)
@@ -66,9 +68,15 @@ export function getMetrics(
 				"Review dynamic references manually. Pinsha cannot resolve them.",
 			);
 	} else {
+		const flags = [
+			scope.repository ? "--repository" : "",
+			scope.traceLocal ? "--trace-local" : "",
+		]
+			.filter(Boolean)
+			.join(" ");
 		recommendations.push(
-			multipleDirectories
-				? "Run 'pinsha validate -w DIRECTORY' for each directory containing pinned references."
+			flags
+				? `Run 'pinsha validate ${flags}' with the same discovery settings to check the pinned commits.`
 				: "Run 'pinsha validate' to check that GitHub can resolve the pinned commits.",
 		);
 	}
