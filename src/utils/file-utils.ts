@@ -45,20 +45,28 @@ type ReportScope = Pick<CLIOptions, "changedFrom" | "config">;
  * comparison overwrite or recreate them as reports. */
 async function checkComparisonReport(file: string, config?: string) {
 	const { isWorkflowOrManifest } = await import("../core/discovery.js");
-	function protect(destination: string, settings?: string) {
-		const relative = path.relative(process.cwd(), destination);
+	function protect(root: string, destination: string, settings?: string) {
+		const normalized = path.toNamespacedPath(destination);
+		const relative = path.relative(path.toNamespacedPath(root), normalized);
 		const inside =
 			!path.isAbsolute(relative) && relative.split(path.sep)[0] !== "..";
 		if (
-			destination === settings ||
+			(settings !== undefined &&
+				path.relative(path.toNamespacedPath(settings), normalized) === "") ||
 			(inside && isWorkflowOrManifest(relative.split(path.sep).join("/")))
 		)
 			throw new Error(
 				`Cannot overwrite an input file with a Pinsha report: ${file}`,
 			);
 	}
-	protect(path.resolve(file), config && path.resolve(config));
-	protect(await destinationPath(file), config && (await fs.realpath(config)));
+	const cwd = process.cwd();
+	protect(cwd, path.resolve(file), config && path.resolve(config));
+	// Junctions and short paths can give the same checkout different spellings.
+	protect(
+		await fs.realpath(cwd),
+		await destinationPath(file),
+		config && (await fs.realpath(config)),
+	);
 }
 
 /** Protect selected inputs even when they could not be read as workflows. */
