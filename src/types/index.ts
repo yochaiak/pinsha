@@ -134,6 +134,8 @@ export interface ConfigOptions {
 
 export interface CLIOptions extends ConfigOptions {
 	baseline?: string;
+	repository?: boolean;
+	manifests?: string[];
 	config?: string;
 	patch?: boolean;
 }

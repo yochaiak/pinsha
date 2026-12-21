@@ -12,7 +12,11 @@ import { ConsoleLogger, type Logger } from "../utils/logger.js";
 import { getMetrics } from "../utils/report-metrics.js";
 import { sanitizeError } from "../utils/sanitize.js";
 import { getPackageVersion } from "../utils/version.js";
-import { checkParseErrors, scanWorkflows } from "./workflows.js";
+import {
+	checkParseErrors,
+	scanRepository,
+	scanWorkflows,
+} from "./workflows.js";
 
 export class ScanCommand {
 	constructor(
@@ -46,7 +50,9 @@ export class ScanCommand {
 
 		try {
 			this.logger.debugOptions("Scanning workflows", this.options);
-			const results = await scanWorkflows(this.options);
+			const results = this.options.repository
+				? await scanRepository(this.options)
+				: await scanWorkflows(this.options);
 			const totals = {
 				totalFiles: results.length,
 				totalActions: 0,

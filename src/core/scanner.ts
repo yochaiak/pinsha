@@ -75,7 +75,10 @@ export class WorkflowScanner {
 	}
 
 	async scanWorkflows(): Promise<ScanResult[]> {
-		const files = await this.findWorkflowFiles();
+		return this.scanFiles(await this.findWorkflowFiles());
+	}
+
+	async scanFiles(files: string[]): Promise<ScanResult[]> {
 		// Bound in-flight reads and release each AST before loading more files.
 		return mapLimit(files, this.options.maxConcurrency ?? 8, async (file) => {
 			const content = await readWorkflow(file);
