@@ -276,12 +276,70 @@ test("preview, fix, strict scan, and validation agree on a subpath reference", (
 	run(["validate", "--strict-mode"], { ...offline, status: 4 });
 });
 
+test("pin and validate explain API failures on stderr without exposing request data", (t) => {
+	const { run, write, read } = project(t);
+	const env = { GITHUB_TOKEN: "private-test-token" };
+	const offline = { offlineAPI: true, env };
+	const secret = "https://user:password@proxy.example.com";
+	write(
+		"github.mjs",
+		`
+		globalThis.fetch = async () => Response.json({
+			message: "raw-response " + process.env.GITHUB_TOKEN,
+			documentation_url: "${secret}",
+		}, {
+			status: 401,
+			headers: { deprecation: "true", sunset: "${secret}", link: '<${secret}>; rel="deprecation"' },
+		});
+	`,
+	);
+	const pin = run(["pin", "--verbose"], { ...offline, status: 2 });
+	assert.match(
+		pin.stderr,
+		/build\.yml:4 .*demo\/tools\/setup@v1 .*\[authentication_failed\]/,
+	);
+	assert.match(pin.stdout, /Failed 1/);
+	assert.doesNotMatch(pin.stdout, /authentication_failed/);
+	assert.doesNotMatch(
+		pin.stderr + pin.stdout,
+		/private-test-token|password|raw-response|proxy\.example/,
+	);
+	assert.equal(read(workflow), source);
+
+	write(workflow, source.replace("@v1", `@${sha}`));
+	write(
+		"github.mjs",
+		`
+		globalThis.fetch = async () => Response.json({ message: "raw-response" },
+			{status: 429, headers: { "retry-after": "42" }});
+	`,
+	);
+	const validate = run(["validate", "--strict-mode"], {
+		...offline,
+		status: 4,
+	});
+	assert.match(
+		validate.stderr,
+		/build\.yml:4 .*\[rate_limited\].*Retry in 42s/,
+	);
+	assert.match(validate.stdout, /Unverified 1/);
+	assert.doesNotMatch(validate.stdout, /rate_limited/);
+	assert.doesNotMatch(
+		validate.stderr + validate.stdout,
+		/private-test-token|raw-response/,
+	);
+});
+
 test("failed and partially successful pin operations have distinct exit codes", (t) => {
 	const { run, write, read } = project(t);
 	const missing = source.replace("@v1", "@missing");
 	write(workflow, missing);
 	const args = ["pin", "--no-git-resolver"];
-	run(args, { status: 2, offlineAPI: true });
+	const failure = run(args, { status: 2, offlineAPI: true });
+	assert.match(
+		failure.stderr,
+		/\[not_found_or_inaccessible\].*or you lack access/i,
+	);
 	assert.equal(read(workflow), missing);
 	write(".github/workflows/extra.yml", source);
 	run(args, { status: 3, offlineAPI: true });

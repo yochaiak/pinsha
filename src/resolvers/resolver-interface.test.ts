@@ -15,6 +15,7 @@ beforeEach(() => {
 	vi.spyOn(logger, "warn").mockImplementation(() => {});
 });
 afterEach(() => {
+	vi.useRealTimers();
 	request.mockReset();
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
@@ -132,7 +133,15 @@ describe("GitHub ref lookup", () => {
 					object: { type: "tag", sha: "invalid" },
 				}),
 			);
-		const refs = ["v1", "v2", "v3", "v4"];
+		request
+			.mockResolvedValueOnce(
+				Response.json({
+					ref: "refs/tags/v5",
+					object: { type: "commit", sha: [commit] },
+				}),
+			)
+			.mockResolvedValueOnce(Response.json({ sha: [commit] }));
+		const refs = ["v1", "v2", "v3", "v4", "v5", "HEAD"];
 		const resolver = new Resolver(apiOnly);
 		const failures = new Map(
 			refs.map((ref) => [ref, { code: "unresolved_ref" }]),
@@ -143,7 +152,7 @@ describe("GitHub ref lookup", () => {
 		expect(await resolver.resolveBatch("owner", "repo", refs)).toEqual(
 			failures,
 		);
-		expect(request).toHaveBeenCalledTimes(4);
+		expect(request).toHaveBeenCalledTimes(refs.length);
 	});
 
 	it("stops on API failures and never resolves a content ETag", async () => {
@@ -159,6 +168,98 @@ describe("GitHub ref lookup", () => {
 		);
 		expect(request).toHaveBeenCalledTimes(1);
 		expect(logger.warn).not.toHaveBeenCalled();
+	});
+
+	it("keeps ambiguous 404s after tag and branch checks, without re-querying other files", async () => {
+		request.mockImplementation(async () => Response.json({}, { status: 404 }));
+		const resolver = new Resolver(apiOnly);
+		const failure = { code: "not_found_or_inaccessible" };
+		for (const owner of ["owner", "OWNER"]) {
+			expect(
+				(await resolver.resolveBatch(owner, "repo", ["v1", "v1"])).get("v1"),
+			).toEqual(failure);
+		}
+		expect(request).toHaveBeenCalledTimes(2);
+	});
+
+	it("reports the actual error while peeling an annotated tag and never tries a branch", async () => {
+		request
+			.mockResolvedValueOnce(
+				Response.json({
+					ref: "refs/tags/v1",
+					object: { type: "tag", sha: tag },
+				}),
+			)
+			.mockResolvedValueOnce(
+				Response.json({ message: "private" }, { status: 401 }),
+			);
+		const result = await new Resolver(apiOnly).resolveBatch("owner", "repo", [
+			"v1",
+		]);
+		expect(result.get("v1")).toEqual({ code: "authentication_failed" });
+		expect(request).toHaveBeenCalledTimes(2);
+	});
+
+	it.each([
+		[401, "authentication_failed"],
+		[403, "access_denied"],
+		[404, "not_found_or_inaccessible"],
+		[429, "rate_limited"],
+		[422, "api_error"],
+	] as const)(
+		"does not expose error details for HTTP %i",
+		async (status, code) => {
+			request.mockResolvedValueOnce(
+				Response.json(
+					{
+						message: "https://name:secret@example.com",
+						documentation_url: "sensitive",
+					},
+					{ status },
+				),
+			);
+			expect(
+				await new Resolver(apiOnly).validateSha("owner", "repo", commit),
+			).toEqual({ code });
+			expect(request).toHaveBeenCalledTimes(1);
+		},
+	);
+
+	it("reports failed network requests without displaying the fetch error or URL", async () => {
+		request.mockRejectedValue(
+			new TypeError("proxy error: https://name:secret@example.com"),
+		);
+		// Advance through the client's two retries without waiting five seconds.
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		const result = new Resolver(apiOnly).validateSha("owner", "repo", commit);
+		await vi.advanceTimersByTimeAsync(6_000);
+		expect(await result).toEqual({ code: "network_error" });
+		expect(request).toHaveBeenCalledTimes(3);
+	});
+
+	it("reports the remaining wait when GitHub rejects an exhausted primary quota", async () => {
+		request.mockResolvedValueOnce(
+			Response.json(
+				{},
+				{
+					status: 403,
+					headers: {
+						"x-ratelimit-remaining": "0",
+						"x-ratelimit-reset": String(Math.floor(Date.now() / 1000) + 120),
+					},
+				},
+			),
+		);
+		const failure = await new Resolver(apiOnly).validateSha(
+			"owner",
+			"repo",
+			commit,
+		);
+		expect(failure).toMatchObject({
+			code: "rate_limited",
+			retryAfterSeconds: expect.any(Number),
+		});
+		expect(request).toHaveBeenCalledTimes(1);
 	});
 
 	it("skips invalid inputs before making any network request", async () => {

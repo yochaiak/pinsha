@@ -13,7 +13,9 @@ import { apiFailure } from "./lookup-failure.js";
 
 const noop = () => {};
 const GitHub = Octokit.plugin(throttling, retry);
-const FULL_SHA = /^[a-f0-9]{40}$/i;
+function isFullSha(value: unknown): value is string {
+	return typeof value === "string" && /^[a-f0-9]{40}$/i.test(value);
+}
 
 interface ResolverOptions extends GitResolverOptions {
 	useGitResolverFirst?: boolean;
@@ -38,6 +40,8 @@ export class Resolver {
 			// Report only the final lookup outcome, with a source location and
 			// no raw request data. A missing tag may still resolve as a branch.
 			log: { debug: noop, info: noop, warn: noop, error: noop },
+			// The lower-level fetch wrapper has its own logger for deprecation headers.
+			request: { log: { warn: noop } },
 			throttle: {
 				onRateLimit: () => false,
 				onSecondaryRateLimit: () => false,
@@ -95,7 +99,7 @@ export class Resolver {
 					ref,
 					request: requestOptions(),
 				});
-				return FULL_SHA.test(data?.sha)
+				return isFullSha(data?.sha)
 					? { sha: data.sha, kind: "other" }
 					: { code: "unresolved_ref" };
 			}
@@ -119,7 +123,7 @@ export class Resolver {
 
 				// Peel nested annotated tags by object ID, never by the mutable ref.
 				for (let depth = 0; depth < 10 && reference?.type === "tag"; depth++) {
-					if (!FULL_SHA.test(reference.sha)) return { code: "unresolved_ref" };
+					if (!isFullSha(reference.sha)) return { code: "unresolved_ref" };
 					const { data } = await this.api.git.getTag({
 						owner,
 						repo,
@@ -128,7 +132,7 @@ export class Resolver {
 					});
 					reference = data?.object;
 				}
-				return reference?.type === "commit" && FULL_SHA.test(reference.sha)
+				return reference?.type === "commit" && isFullSha(reference.sha)
 					? { sha: reference.sha, kind: refKind(name) }
 					: { code: "unresolved_ref" };
 			}
@@ -144,7 +148,7 @@ export class Resolver {
 		repo: string,
 		sha: string,
 	): Promise<LookupResult> {
-		if (!isRepository(owner, repo) || !FULL_SHA.test(sha))
+		if (!isRepository(owner, repo) || !isFullSha(sha))
 			return { code: "unresolved_ref" };
 		try {
 			const { data } = await this.api.git.getCommit({

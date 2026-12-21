@@ -127,6 +127,28 @@ describe("pin", () => {
 		expect(await fs.readFile(file, "utf8")).toBe(workflow);
 	});
 
+	it("provides structured lookup reasons and retry advice per failed use", async () => {
+		const failure = { code: "rate_limited", retryAfterSeconds: 33 } as const;
+		vi.mocked(Resolver.prototype.resolveBatch).mockResolvedValue(
+			new Map([["v1", failure]]),
+		);
+		const result = await new PinCommand({
+			workflowsPath,
+			includeOnlyActions: ["org/tool"],
+		}).execute();
+		expect(
+			result.data.details.filter((detail) => detail.status === "failed"),
+		).toMatchObject([
+			{ action: "org/tool/subpath@v1", status: "failed", ...failure },
+		]);
+		expect(console.error).toHaveBeenCalledWith(
+			expect.stringContaining(
+				"[rate_limited] GitHub API rate limit reached. Retry in 33s.",
+			),
+		);
+		expect(await fs.readFile(file, "utf8")).toBe(workflow);
+	});
+
 	it("returns a partial failure and saves only the successfully resolved ref", async () => {
 		vi.mocked(Resolver.prototype.resolveBatch).mockResolvedValue(
 			new Map([["v1", { sha: SHA }]]),

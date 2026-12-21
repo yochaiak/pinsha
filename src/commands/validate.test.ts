@@ -83,6 +83,24 @@ describe("validate", () => {
 		);
 	});
 
+	it("includes one cached rate limit reason at every affected location in advisory mode", async () => {
+		const failure = { code: "rate_limited", retryAfterSeconds: 18 } as const;
+		vi.mocked(Resolver.prototype.validateSha).mockResolvedValue(failure);
+		const result = await new ValidateCommand({ workflowsPath }).execute();
+		expect(Resolver.prototype.validateSha).toHaveBeenCalledTimes(1);
+		expect(result.exitCode).toBe(0);
+		expect(result.data.offenders).toMatchObject([
+			{ line: 4, issue: "invalid", ...failure },
+			{ line: 5, issue: "invalid", ...failure },
+			{ line: 8, issue: "unpinned" },
+		]);
+		expect(console.error).toHaveBeenCalledWith(
+			expect.stringContaining(
+				"[rate_limited] GitHub API rate limit reached. Retry in 18s.",
+			),
+		);
+	});
+
 	it("uses the same filters and strict policy as scan", async () => {
 		await validateCommand({
 			workflowsPath,
