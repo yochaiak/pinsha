@@ -13,6 +13,7 @@ import { ExitCode } from "../utils/exit-manager.js";
 import { readWorkflow } from "../utils/file-utils.js";
 import { escapeRunnerLog, inlineText } from "../utils/format.js";
 import { ConsoleLogger, type Logger } from "../utils/logger.js";
+import { noChangedInputs } from "../utils/report-metrics.js";
 import { sanitizeError } from "../utils/sanitize.js";
 import { patchPath, workflowPatch } from "../utils/workflow-patch.js";
 import { verificationError } from "./validate.js";
@@ -38,7 +39,7 @@ interface Input extends ScanResult {
 async function readInputs(
 	request: Request,
 	options: CLIOptions,
-): Promise<Input[]> {
+): Promise<{ inputs: Input[]; files: number }> {
 	if (options.workflowsPath) patchPath(options.workflowsPath);
 	const scans = await scanInputs(options, "edit");
 	checkParseErrors(scans);
@@ -51,7 +52,7 @@ async function readInputs(
 		patchPath(scan.file);
 		inputs.push({ ...scan, selected, original: await readWorkflow(scan.file) });
 	}
-	return inputs;
+	return { inputs, files: scans.length };
 }
 
 async function verifyTargets(
@@ -107,9 +108,18 @@ async function preview(
 			"--to requires an exact SemVer tag such as v1.2.3 or a full 40-character commit SHA.",
 		);
 
-	const inputs = await readInputs(request, options);
+	const { inputs, files } = await readInputs(request, options);
+	if (!files && options.changedFrom !== undefined) {
+		logger.info(noChangedInputs);
+		return ExitCode.SUCCESS;
+	}
 	if (!inputs.length) {
-		const scope = options.files ? "the --file selection" : "the workflow path";
+		const scope =
+			options.changedFrom !== undefined
+				? "the --changed-from selection"
+				: options.files
+					? "the --file selection"
+					: "the workflow path";
 		logger.error(
 			`No matching pins for ${repository}@${from}. Check ${scope} and filters.`,
 		);
@@ -169,7 +179,11 @@ async function preview(
 			patches.push(workflowPatch(file, original, result.updatedContent));
 		}
 		for (const { file, original } of inputs) {
-			if (options.repository || options.files?.length)
+			if (
+				options.repository ||
+				options.files?.length ||
+				options.changedFrom !== undefined
+			)
 				await checkEditPath(file);
 			if ((await readWorkflow(file)) !== original)
 				throw new Error(

@@ -158,6 +158,7 @@ export interface CLIOptions extends ConfigOptions {
 	repository?: boolean;
 	manifests?: string[];
 	files?: string[];
+	changedFrom?: string;
 	config?: string;
 	patch?: boolean;
 	pinReportPath?: string;

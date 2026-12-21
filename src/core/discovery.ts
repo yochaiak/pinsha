@@ -1,11 +1,24 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { Minimatch } from "minimatch";
+import type { CLIOptions } from "../types/index.js";
+
+// Inlined only by the standalone Action build, which must never include Git.
+declare const PINSHA_BUNDLED_ACTION: boolean;
 
 const workflows = ".github/workflows";
 const actions = ".github/actions";
 const workflowName = /\.ya?ml$/i;
 const manifestName = /^action\.ya?ml$/;
+
+/** Match canonical repository-relative paths shared by explicit and Git selections. */
+export function isWorkflowOrManifest(file: string): boolean {
+	const name = path.posix.basename(file);
+	return (
+		(file.startsWith(`${workflows}/`) && workflowName.test(name)) ||
+		manifestName.test(name)
+	);
+}
 
 /** Keep scan keys portable and never let an explicit input change the root. */
 function repositoryPath(input: string): string {
@@ -150,10 +163,7 @@ export class RepositoryDiscovery {
 		const files = new Set<string>();
 		for (const input of inputs) {
 			const file = repositoryPath(input);
-			const name = path.posix.basename(file);
-			const workflow =
-				file.startsWith(`${workflows}/`) && workflowName.test(name);
-			if (/[\\/]\.?$/.test(input) || (!workflow && !manifestName.test(name)))
+			if (/[\\/]\.?$/.test(input) || !isWorkflowOrManifest(file))
 				throw new Error(
 					`--file requires a .yml or .yaml file under ${workflows}, or an action.yml or action.yaml manifest: ${input}`,
 				);
@@ -167,6 +177,49 @@ export class RepositoryDiscovery {
 			files.add(file);
 		}
 		return [...files].sort();
+	}
+
+	/** A Git selection may legitimately be empty. Never fall back to walking the checkout. */
+	async changedFiles(base: string): Promise<string[]> {
+		const git =
+			typeof PINSHA_BUNDLED_ACTION === "undefined"
+				? await import("./git-changes.js")
+				: undefined;
+		if (!git) throw new Error("--changed-from is available only in the CLI.");
+		const eligible = (file: string) =>
+			isWorkflowOrManifest(file) && !this.isIgnored(file);
+		const paths = await git.changedPaths(base, {
+			cwd: this.root,
+			eligible,
+			// Git reports a file replaced by a directory as a deletion. Confirm
+			// there is no unsafe replacement before dropping the old path.
+			checkDeleted: async (file) => {
+				if (eligible(file)) await this.find(file);
+			},
+		});
+		const selected = paths.filter(eligible);
+		return selected.length ? this.selectedFiles(selected) : [];
+	}
+
+	/** Use the same roots and scope checks for direct scans and local tracing. */
+	async roots(options: CLIOptions): Promise<string[]> {
+		if (options.changedFrom !== undefined) {
+			if (
+				options.files !== undefined ||
+				options.repository ||
+				options.manifests !== undefined ||
+				options.baseline !== undefined ||
+				(options.workflowsPath !== undefined &&
+					options.workflowsPath !== workflows)
+			)
+				throw new Error(
+					"Use --changed-from without --file, --repository, --manifest, --baseline or a custom --workflows-path.",
+				);
+			return this.changedFiles(options.changedFrom);
+		}
+		if (options.files) return this.selectedFiles(options.files);
+		if (options.repository) return this.files(options.manifests);
+		return this.workflowFiles(options.workflowsPath ?? workflows);
 	}
 
 	async files(manifests: string[] = []): Promise<string[]> {

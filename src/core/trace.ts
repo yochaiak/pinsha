@@ -113,11 +113,7 @@ export async function traceLocal(
 ): Promise<ScanResult[]> {
 	const discovery = new RepositoryDiscovery(options.ignoreFiles);
 	const input = options.workflowsPath ?? ".github/workflows";
-	let batch = options.files
-		? await discovery.selectedFiles(options.files)
-		: options.repository
-			? await discovery.files(options.manifests)
-			: await discovery.workflowFiles(input);
+	let batch = await discovery.roots(options);
 	const workflowRoot = posix
 		.normalize(input.replaceAll("\\", "/"))
 		.replace(/\/$/, "");
@@ -136,7 +132,9 @@ export async function traceLocal(
 		const scanner = new WorkflowScanner(undefined, undefined, {
 			...options,
 			traceLocal: true,
-			requireActionManifests: depth === 0 && options.files !== undefined,
+			requireActionManifests:
+				depth === 0 &&
+				(options.files !== undefined || options.changedFrom !== undefined),
 		});
 		const pending: Call[] = [];
 		for (const source of await scanner.scanFiles(batch)) {

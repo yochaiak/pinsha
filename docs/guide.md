@@ -4,12 +4,12 @@ Use `scan` to find moving references, `pin` to replace them, and `validate` to l
 
 ## Install
 
-Use Node.js 22.12 or newer. From the root of your project, install the verified archive from [GitHub Releases](https://github.com/yochaiak/pinsha/releases/tag/v1.9.0). The executable is called `pinsha`.
+Use Node.js 22.12 or newer. From the root of your project, install the verified archive from [GitHub Releases](https://github.com/yochaiak/pinsha/releases/tag/v1.10.0). The executable is called `pinsha`.
 
 If you installed the original v1.0.0 GitHub archive, run `npm uninstall pinsha` before installing the scoped package. Both provide the same executable.
 
 ```sh
-npm install -D https://github.com/yochaiak/pinsha/releases/download/v1.9.0/yochaiak-pinsha-1.9.0.tgz
+npm install -D https://github.com/yochaiak/pinsha/releases/download/v1.10.0/yochaiak-pinsha-1.10.0.tgz
 npx pinsha --version
 ```
 
@@ -20,7 +20,7 @@ Commit `package.json` and `package-lock.json` so teammates and CI install the sa
 When the matching release appears on npm, this command installs the same package. Use the GitHub archive while registry publication is pending. [Package versions on npm](https://www.npmjs.com/package/@yochaiak/pinsha?activeTab=versions)
 
 ```sh
-npm install -D "@yochaiak/pinsha@1.9.0"
+npm install -D "@yochaiak/pinsha@1.10.0"
 ```
 
 ## First run
@@ -103,6 +103,24 @@ Use `.yml` or `.yaml` paths under `.github/workflows`, or select a file named `a
 Use `--file` by itself to choose the scope. For repository-wide discovery use `--repository` and optional `--manifest` flags. For a custom workflow directory use `-w`. Remove custom `workflowsPath` settings and `PINSHA_WORKFLOWS_PATH` overrides before selecting individual files.
 
 `scan` and `validate` can use the selected files as starting points with `--trace-local`. To edit a local dependency with `pin` or `update`, select its file explicitly.
+
+### Review files changed from a Git base
+
+Run from the root of a Git working tree. Pass `--changed-from` a local commit, branch, or tag. `HEAD` limits the review to working-tree changes since the current commit. Use a locally available branch such as `origin/main` to compare the current working tree directly with that revision.
+
+```sh
+npx pinsha scan --changed-from HEAD --strict-mode
+npx pinsha pin --changed-from origin/main --patch \
+  --report-json pinsha-review.json > pinsha.patch
+```
+
+Pinsha compares the current file contents with the chosen commit. The selection includes committed differences, staged and unstaged changes, and untracked files outside Git's ignore rules. A rename selects the destination. Pinsha skips deleted files. Eligible paths are YAML files under `.github/workflows` and files named `action.yml` or `action.yaml` inside the checkout. `ignoreFiles` still applies.
+
+`update` and `validate` accept the same selector. `scan` and `validate` can add `--trace-local` to follow local dependencies from the selected files. If no eligible files changed, all four commands complete successfully with an empty selection. Use a full working tree with locally available Git history and resolve merge conflicts before running the comparison. A missing base or unsafe selected file fails the command.
+
+For files with executable Git filters, Pinsha compares checked-out content directly with the committed file. Clear any `assume-unchanged` or `skip-worktree` flags on eligible paths before comparing.
+
+Choose one scope selector per run. To check what would run across the whole repository, keep a separate CI check using `scan --repository --trace-local --strict-mode`. Use the full matching scope when comparing scan results with `--baseline`.
 
 ### Trace local action calls
 
@@ -346,7 +364,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: yochaiak/pinsha@db3a9e4b642e7da3cace721af97cf9658e548fae # action/v1.9.0
+      - uses: yochaiak/pinsha@1146a4766c0c1f8bdd886b1a46ec365d1d71af99 # action/v1.10.0
 ```
 
 The default `workflows-path` is `.github/workflows`. Set it to another directory relative to the checkout to scan that directory. The `strict-mode` and `github-annotations` inputs default to `true`. Set `strict-mode: "false"` to report findings without failing the check. GitHub-hosted Linux, macOS and Windows runners are covered by the action's smoke tests.
@@ -449,7 +467,7 @@ jobs:
         with:
           path: candidate
           persist-credentials: false
-      - uses: yochaiak/pinsha@db3a9e4b642e7da3cace721af97cf9658e548fae # action/v1.9.0
+      - uses: yochaiak/pinsha@1146a4766c0c1f8bdd886b1a46ec365d1d71af99 # action/v1.10.0
         with:
           workspace-path: candidate
           baseline-workspace: trusted
@@ -492,7 +510,7 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - name: Install Pinsha
-        run: npm --prefix "$RUNNER_TEMP/pinsha-tool" install --ignore-scripts --no-audit https://github.com/yochaiak/pinsha/releases/download/v1.9.0/yochaiak-pinsha-1.9.0.tgz
+        run: npm --prefix "$RUNNER_TEMP/pinsha-tool" install --ignore-scripts --no-audit https://github.com/yochaiak/pinsha/releases/download/v1.10.0/yochaiak-pinsha-1.10.0.tgz
       - name: Read the trusted baseline
         working-directory: base
         run: |
@@ -565,7 +583,7 @@ An update from checkout v7.0.0 to v7.0.1 can show both the commit and release la
 | Code | Meaning |
 | --- | --- |
 | `0` | Completed. Inspect the report for findings when strict mode is off. |
-| `1` | Invalid input, configuration, YAML, baseline or another command error. Strict and baseline checks also fail if no files match. |
+| `1` | Invalid input, configuration, YAML, baseline or another command error. Strict and baseline checks also fail if no files match, except for a valid empty Git change selection. |
 | `2` | Pinning failed without successful edits, patch export withheld incomplete edits, or an exact update found no eligible match or could not be prepared. |
 | `3` | Pinning had both successful and failed edits. Inspect the diff. |
 | `4` | Strict mode found an unpinned reference or validation could not verify a commit. With a scan baseline, only new findings trigger this exit. |
