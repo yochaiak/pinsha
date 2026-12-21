@@ -7,7 +7,7 @@ Release automation lives in [release.yml](.github/workflows/release.yml). A vers
 1. Update the version in `package.json` and `package-lock.json` with `npm version X.Y.Z --no-git-tag-version`. Keep the public npm package name `@yochaiak/pinsha` and the executable name `pinsha`.
 2. Write `docs/releases/vX.Y.Z.md` and update `CHANGELOG.md`. Update the versioned npm install commands, download URLs and examples in the README, guide and landing page.
 3. Run `npm ci` and `npm run build:action`. Commit the refreshed action bundle when it changes. Run `npm run check`, `npm run test:package`, `npm audit` and `npm run bench`. Review `npm pack --dry-run` and the resolved actions with `node dist/bin.js validate --strict-mode`.
-4. Merge the reviewed changes to `main`. Check the Node and operating system matrix and the Pages deployment before tagging.
+4. Merge the reviewed changes to `main`. Check the Node and operating system matrix before tagging. Pages keeps the current site online while the new archive is unavailable.
 
 ## Publish to GitHub
 
@@ -20,6 +20,8 @@ git push origin "v$version"
 ```
 
 Watch [Release](https://github.com/yochaiak/pinsha/actions/workflows/release.yml). The workflow checks the tag, tests the package outside the checkout, verifies action commits and attaches the tested tarball and SHA-256 checksum. Confirm both downloads and run the README install in a new project. A failed job can be rerun after resolving transient errors. For a source fix, use a new version.
+
+The successful tag run triggers [Pages](https://github.com/yochaiak/pinsha/actions/workflows/pages.yml) to build the reviewed `main` branch. Check the live guide and archive link. If the release was published through a recovery dispatch, run `gh workflow run pages.yml --ref main` after the archive is public.
 
 ## Publish the same archive to npm
 
